@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.5.0
+// @version      2.5.1
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -213,7 +213,10 @@ html:not(.tm-sq-on) #tm-sq-evpop { display:none !important; }
 `;
 
   // Square pop-ups that stay light on dark themes (Ember classes plus Market web components)
-  const POPUPS = '.popover, .dialog--modal, .modal, .modal-dialog, .sheet, .blade, market-modal-full, market-modal-partial, market-dialog, market-blade, market-sheet, market-popover, [role="dialog"]:not(#tm-sq-theme):not(#tm-sq-evpop)';
+  // .modal-layout first: a filter makes its element the containing block for position:fixed
+  // descendants, so inverting a .dialog put Square's fixed pickers (Duplicate schedule > Copy to week)
+  // inside the dialog and clipped them. The layout covers the viewport at 0,0, so fixed coordinates still work.
+  const POPUPS = '.modal-layout, .popover, .dialog--modal, .modal, .modal-dialog, .sheet, .blade, market-modal-full, market-modal-partial, market-dialog, market-blade, market-sheet, market-popover, [role="dialog"]:not(#tm-sq-theme):not(#tm-sq-evpop)';
   // ---- Theme CSS (uses --tm-* variables set on <html>) ----------------------
   const THEME_CSS = `
 html.tm-sq-on.tm-theme, html.tm-sq-on.tm-theme body,
@@ -274,6 +277,7 @@ html.tm-sq-on.tm-theme .ecosystem-header-fixed-left-nav-spacer { background:var(
 /* (add/edit shift sheet included; outermost pop-up only, since nested inversions cancel out) */
 html.tm-sq-on.tm-theme.tm-dark :is(${POPUPS}):not(:is(${POPUPS}) *) { filter:invert(.92) hue-rotate(180deg); }
 html.tm-sq-on.tm-theme.tm-dark :is(${POPUPS}) :is(img, video) { filter:invert(1) hue-rotate(180deg); }
+html.tm-sq-on.tm-theme.tm-dark .modal-layout { background-color:rgba(255,255,255,.8) !important; } /* inverts to the usual dark dim */
 `;
 
   // Optional: one color for every shift block instead of Square's job colors
