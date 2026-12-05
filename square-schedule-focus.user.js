@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.5.1
+// @version      2.6.0
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -36,7 +36,7 @@
   };
   const PRESET_NAMES = { off: 'Square', dark: 'Dark', dim: 'Dim', midnight: 'Midnight', warm: 'Warm', contrast: 'Contrast', custom: 'Custom' };
   const COLOR_FIELDS = [['bg', 'Background'], ['surface', 'Headers / cells'], ['text', 'Text'], ['grid', 'Grid lines'], ['accent', 'Accent'], ['shift', 'Shift blocks'],
-    ['publish', 'Publish button'], ['controls', 'Filter-bar controls'], ['today', 'Today highlight'], ['warn', 'Warning icons'], ['unpub', 'Unpublished highlight']];
+    ['publish', 'Publish button'], ['controls', 'Filter-bar controls'], ['today', 'Today highlight'], ['warn', 'Warning icons'], ['unpub', 'Unpublished highlight'], ['timeoff', 'Time off']];
 
   const SHAPES = { fill: 'Fill', outline: 'Outline', mix: 'Mix' };
   const DEFAULTS = { hidden: [], nav: false, fit: true, read: true, theme: 'dark', custom: Object.assign({}, PRESETS.dark), squareShift: true, shape: 'fill', fillPct: 30, site: true, unpubHL: true, events: true };
@@ -62,7 +62,7 @@
   }
   const readableOn = hex => (luminance(hex) > 0.4 ? '#111111' : '#ffffff');
   // Fields added in v2.2 fall back to existing ones, so presets and older saved Custom themes need no migration
-  const fullColors = c => c && Object.assign({ publish: c.accent, controls: c.surface, today: c.accent, warn: '#f5b942', unpub: '#f59e0b' }, c);
+  const fullColors = c => c && Object.assign({ publish: c.accent, controls: c.surface, today: c.accent, warn: '#f5b942', unpub: '#f59e0b', timeoff: '#a78bfa' }, c);
   const themeColors = () => fullColors((S.theme === 'custom' ? S.custom : PRESETS[S.theme]) || null);
 
   // ---- Readable font (Square's CSP allows fonts.googleapis.com) -----------
@@ -312,6 +312,13 @@ html.tm-sq-on.tm-unpub-hl .timeline-schedule-cell-button--existing:not(.timeline
   outline:2px solid var(--tm-unpub, #f59e0b) !important; outline-offset:-2px; opacity:1 !important;
   background-image:linear-gradient(color-mix(in srgb, var(--tm-unpub, #f59e0b) 22%, transparent), color-mix(in srgb, var(--tm-unpub, #f59e0b) 22%, transparent)) !important; }
 
+/* Time off (any theme, also with the theme off): Square paints it near-white (#f2f2f2), which looks like an empty bar.
+   Tint it with the Time off color, mark the left edge, and keep the text readable. */
+html.tm-sq-on .schedule-cell-button--time-off:not(#tm-none) {
+  background-color:color-mix(in srgb, var(--tm-timeoff, #8b5cf6) 28%, var(--tm-surface, #ffffff)) !important;
+  color:var(--tm-text, #1a1a1a) !important; box-shadow:inset 3px 0 0 var(--tm-timeoff, #8b5cf6) !important; opacity:1 !important; }
+html.tm-sq-on .schedule-cell-button--time-off.schedule-cell-button--in-past:not(#tm-none) { filter:saturate(.5); }
+
 /* Dark scrollbars on the schedule */
 html.tm-sq-on.tm-theme .app-layout__content, html.tm-sq-on.tm-theme .app-layout__content * { scrollbar-color:var(--tm-grid) var(--tm-bg); }
 `;
@@ -350,7 +357,7 @@ html.tm-sq-on.tm-theme .app-layout__content, html.tm-sq-on.tm-theme .app-layout_
     const c = themeColors();
     html.classList.toggle('tm-theme', !!c);
     html.classList.toggle('tm-myshift', !!c && !S.squareShift);
-    if (!c) { html.classList.remove('tm-dark'); ['--tm-unpub', '--tm-today'].forEach(k => html.style.removeProperty(k)); return; }
+    if (!c) { html.classList.remove('tm-dark'); ['--tm-unpub', '--tm-today', '--tm-timeoff'].forEach(k => html.style.removeProperty(k)); return; }
     html.classList.toggle('tm-dark', luminance(c.bg) < 0.4);
     const vars = {
       '--tm-bg': c.bg, '--tm-surface': c.surface, '--tm-text': c.text, '--tm-grid': c.grid,
@@ -358,7 +365,7 @@ html.tm-sq-on.tm-theme .app-layout__content, html.tm-sq-on.tm-theme .app-layout_
       '--tm-shift': c.shift, '--tm-shift-text': readableOn(c.shift),
       '--tm-publish': c.publish, '--tm-publish-text': readableOn(c.publish),
       '--tm-ctrl': c.controls, '--tm-ctrl-text': c.controls === c.surface ? c.text : readableOn(c.controls),
-      '--tm-today': c.today, '--tm-warn': c.warn, '--tm-unpub': c.unpub,
+      '--tm-today': c.today, '--tm-warn': c.warn, '--tm-unpub': c.unpub, '--tm-timeoff': c.timeoff,
       '--tm-muted': `color-mix(in srgb, ${c.text} 65%, ${c.bg})`,
     };
     for (const k in vars) if (html.style.getPropertyValue(k) !== vars[k]) html.style.setProperty(k, vars[k]);
