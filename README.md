@@ -12,6 +12,7 @@ A button bar at the bottom right of the schedule:
 - **Day buttons** (Week view): hide any days, e.g. show only Mon–Wed. **All** brings every day back.
 - **Menu**: show or hide Square's sidebar.
 - **Fit** (Week view): shrinks rows so every team member fits on screen.
+- **Events**: under each date (or above the Day timeline), a strip with that day's main events, weather and staffing coverage from the public [Warehouse Event Board](https://baianced.github.io/warehouse-event-board/). Coverage compares the board's needed headcount with the shifts on the page in 15-minute steps, e.g. "Short 2 · 7:30–9:30p" or "✓ covered". Click a strip for every event, the staffing blocks and the hours needed vs scheduled.
 - **Read**: Atkinson Hyperlegible font, extra letter spacing, row stripes and a highlight on the row under your mouse.
 - **Colors**: themes (Square, Dark, Dim, Midnight, Warm, Contrast, Custom), color pickers (page, cells, text, lines, accent, shifts, Publish button, filter controls, today highlight, warning icons, unpublished outline), shift style (Fill, Outline or Mix with a fill-opacity slider), and an option to use one color for all shifts instead of Square's job colors.
 
@@ -26,11 +27,14 @@ It also:
 
 Settings are saved in your browser (localStorage), per computer.
 
+The only network request the script makes is a read of the board's public `events.json` (`BOARD_URL` at the top of the script), at most once an hour, cached in localStorage. Nothing from Square leaves the browser: coverage is counted in the page. The script declares `@connect baianced.github.io` for this, so Tampermonkey may ask you to confirm the update.
+
 ## Testing without touching Square
 `test_snapshot.py` loads a saved copy of the schedule page in headless Chrome, runs the script with given settings, and prints what changed. It needs Python, `pip install playwright`, and Chrome. Snapshots contain real staff data, so they live **outside** this repo (default `../private/square-snapshots`, or set `SQ_SNAPSHOT_DIR`).
 
 ```
 python test_snapshot.py week "{\"theme\":\"warm\",\"shape\":\"mix\",\"fillPct\":25}" --shot test.png
+python test_snapshot.py week "{}" --board events.json   # stub the event board with a local file
 ```
 
 ## Notes

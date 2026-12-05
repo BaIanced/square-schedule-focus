@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.4.0
-// @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix.
+// @version      2.5.0
+// @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      baianced.github.io
 // @homepageURL  https://github.com/BaIanced/square-schedule-focus
 // @supportURL   https://github.com/BaIanced/square-schedule-focus/issues
 // @updateURL    https://raw.githubusercontent.com/BaIanced/square-schedule-focus/main/square-schedule-focus.user.js
@@ -21,6 +22,8 @@
   const MIN_ROW = 30;               // px, smallest Week row height when fitting
   const MAX_ROW = 72;               // px, Square's normal Week row height
   const KEY = 'sqFocusViewV2';      // same key as v2.0, so saved day/menu/fit/read choices carry over
+  const BOARD_URL = 'https://baianced.github.io/warehouse-event-board/events.json'; // public, no staff data
+  const EV_KEY = 'sqFocusEvents', EV_TTL = 60 * 60e3; // board cache in localStorage, refetched after an hour
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   // Theme presets: bg = page, surface = header/cells, text, grid = lines, accent = buttons/highlights, shift = shift blocks
@@ -36,7 +39,7 @@
     ['publish', 'Publish button'], ['controls', 'Filter-bar controls'], ['today', 'Today highlight'], ['warn', 'Warning icons'], ['unpub', 'Unpublished highlight']];
 
   const SHAPES = { fill: 'Fill', outline: 'Outline', mix: 'Mix' };
-  const DEFAULTS = { hidden: [], nav: false, fit: true, read: true, theme: 'dark', custom: Object.assign({}, PRESETS.dark), squareShift: true, shape: 'fill', fillPct: 30, site: true, unpubHL: true };
+  const DEFAULTS = { hidden: [], nav: false, fit: true, read: true, theme: 'dark', custom: Object.assign({}, PRESETS.dark), squareShift: true, shape: 'fill', fillPct: 30, site: true, unpubHL: true, events: true };
   const load = () => {
     try {
       const s = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}'));
@@ -180,10 +183,37 @@ html.tm-sq-on.tm-read .timeline-table__wrapper tbody tr.tm-hover-row > * { backg
 #tm-sq-theme input[type=checkbox] { width:18px; height:18px; cursor:pointer; }
 #tm-sq-theme .tm-head { font-weight:700; font-size:13px; color:#9aa1ab; text-transform:uppercase; letter-spacing:.06em; }
 html:not(.tm-sq-on) #tm-sq-bar, html:not(.tm-sq-on) #tm-sq-theme { display:none !important; }
+/* Events overlay: strip under each Week date header (or above the Day timeline) + details popover */
+html.tm-sq-on .tm-ev { display:block; margin-top:3px; font:500 11px/1.25 Arial, sans-serif; text-align:left; cursor:pointer; color:#3a3f47; white-space:normal; letter-spacing:0; word-spacing:0; }
+html.tm-sq-on .tm-ev:hover, html.tm-sq-on .tm-ev:focus-visible { outline:1px dashed var(--tm-accent, #3d7be0); outline-offset:1px; border-radius:4px; }
+html.tm-sq-on .schedule-table thead:has(.tm-ev) th { vertical-align:top !important; }
+html.tm-sq-on .tm-ev-chips { display:flex; flex-direction:column; gap:1px; }
+html.tm-sq-on .tm-ev-chip { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; border-left:3px solid var(--tm-ev-c); padding-left:4px; background:color-mix(in srgb, var(--tm-ev-c) 14%, transparent); border-radius:2px; }
+html.tm-sq-on .tm-ev-chip b { font-weight:700; }
+html.tm-sq-on .tm-ev-more { opacity:.75; padding-left:7px; }
+html.tm-sq-on .tm-ev-foot { display:flex; flex-wrap:wrap; gap:0 6px; margin-top:1px; }
+html.tm-sq-on .tm-ev-short { color:#b45309; font-weight:700; }
+html.tm-sq-on .tm-ev-ok { color:#15803d; }
+html.tm-sq-on .tm-ev-day { margin:4px 0 6px; padding:4px 8px; display:flex; gap:12px; align-items:flex-start; font-size:13px; border:1px solid rgba(127,127,127,.35); border-radius:8px; }
+html.tm-sq-on .tm-ev-day .tm-ev-chips { flex-direction:row; flex-wrap:wrap; gap:4px 8px; }
+html.tm-sq-on.tm-theme .tm-ev { color:var(--tm-text); }
+html.tm-sq-on.tm-theme .tm-ev-short { color:var(--tm-warn); }
+html.tm-sq-on.tm-theme.tm-dark .tm-ev-ok { color:#4ade80; }
+#tm-sq-evpop { position:fixed; z-index:2147483002; width:340px; max-height:70vh; overflow-y:auto; box-sizing:border-box; padding:10px 12px;
+  background:#1b1d21; color:#e6e6e6; border:1px solid #3a3f47; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.6); font:500 13px/1.35 Arial, sans-serif; }
+#tm-sq-evpop .tm-ev-h { font-weight:700; font-size:14px; margin-bottom:4px; }
+#tm-sq-evpop .tm-ev-sub { font-weight:700; font-size:12px; color:#9aa1ab; text-transform:uppercase; letter-spacing:.06em; margin:8px 0 2px; }
+#tm-sq-evpop .tm-ev-dim { color:#9aa1ab; }
+#tm-sq-evpop .tm-ev-short { color:#f5b942; font-weight:700; }
+#tm-sq-evpop .tm-ev-ok { color:#4ade80; }
+#tm-sq-evpop .tm-ev-item { border-left:3px solid var(--tm-ev-c); padding-left:7px; margin:5px 0; }
+#tm-sq-evpop .tm-ev-low { opacity:.65; }
+#tm-sq-evpop a { color:#8ab4ff; }
+html:not(.tm-sq-on) #tm-sq-evpop { display:none !important; }
 `;
 
   // Square pop-ups that stay light on dark themes (Ember classes plus Market web components)
-  const POPUPS = '.popover, .dialog--modal, .modal, .modal-dialog, .sheet, .blade, market-modal-full, market-modal-partial, market-dialog, market-blade, market-sheet, market-popover, [role="dialog"]:not(#tm-sq-theme)';
+  const POPUPS = '.popover, .dialog--modal, .modal, .modal-dialog, .sheet, .blade, market-modal-full, market-modal-partial, market-dialog, market-blade, market-sheet, market-popover, [role="dialog"]:not(#tm-sq-theme):not(#tm-sq-evpop)';
   // ---- Theme CSS (uses --tm-* variables set on <html>) ----------------------
   const THEME_CSS = `
 html.tm-sq-on.tm-theme, html.tm-sq-on.tm-theme body,
@@ -601,7 +631,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const cols = week ? headerDays(table) : [];
     const order = cols.length === 7 ? cols.map(c => c.day) : DAYS;
     const panelOpen = document.getElementById('tm-sq-theme')?.classList.contains('open');
-    const sig = [week, order.join(), S.hidden.join(), S.nav, S.fit, S.read, S.theme, panelOpen].join('|');
+    const sig = [week, order.join(), S.hidden.join(), S.nav, S.fit, S.read, S.events, S.theme, panelOpen].join('|');
     if (bar.dataset.sig === sig) return;
     bar.dataset.sig = sig;
     bar.textContent = '';
@@ -621,6 +651,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     }
     mk('Menu', S.nav ? 'on' : '', () => { S.nav = !S.nav; }, 'Show/hide Square sidebar');
     if (week) mk('Fit', S.fit ? 'on' : '', () => { S.fit = !S.fit; }, 'Fit every team member on screen');
+    mk('Events', S.events ? 'on' : '', () => { S.events = !S.events; }, 'Events, weather and staffing needs from the Warehouse Event Board');
     mk('Read', S.read ? 'on' : '', () => { S.read = !S.read; }, 'Readability: font, spacing, row stripes, row highlight');
     mk('Colors', panelOpen ? 'on' : '', () => { togglePanel(); }, 'Theme and custom colors');
   }
@@ -653,6 +684,196 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     if (t.selectionStart !== end) t.setSelectionRange(end, end);
   }, true);
 
+  // ---- Events overlay (public Warehouse Event Board, read only) --------------------
+  // Fetches the board's public JSON (no Square data leaves the browser), caches it for an hour,
+  // and shows events, weather and staffing needs per day. Coverage = needed headcount (board)
+  // vs scheduled shifts counted from this page, in 15-minute slots.
+  // Square's CSP blocks fetch() to other sites, so this uses GM_xmlhttpRequest.
+  let board = null, boardLoading = false;
+  function loadBoard() {
+    if (!board) { try { board = JSON.parse(localStorage.getItem(EV_KEY) || 'null'); } catch (e) { board = null; } }
+    if ((board && Date.now() - board.t < EV_TTL) || boardLoading) return board && board.d;
+    boardLoading = true;
+    const done = txt => {
+      boardLoading = false;
+      try {
+        const j = JSON.parse(txt);
+        const d = { events: j.events || [], categories: j.categories || {}, needs: { days: (j.needs || {}).days || {}, normal: (j.needs || {}).normal || {} }, weather: j.weather || [] };
+        board = { t: Date.now(), d };
+        try { localStorage.setItem(EV_KEY, JSON.stringify(board)); } catch (e) {}
+        schedule();
+      } catch (e) { if (board) board.t = Date.now() - EV_TTL + 5 * 60e3; } // bad reply: retry in 5 min, keep the cache
+    };
+    const fail = () => { boardLoading = false; board = board || { t: 0, d: null }; board.t = Date.now() - EV_TTL + 5 * 60e3; };
+    if (typeof GM_xmlhttpRequest === 'function')
+      GM_xmlhttpRequest({ method: 'GET', url: BOARD_URL, timeout: 15000, onload: r => (r.status === 200 ? done(r.responseText) : fail()), onerror: fail, ontimeout: fail });
+    else fetch(BOARD_URL).then(r => r.text()).then(done, fail);
+    return board && board.d;
+  }
+
+  const pad2 = n => String(n).padStart(2, '0');
+  const isoOf = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  // "11/29" has no year: take the year that puts it nearest today
+  function isoFromMD(md) {
+    const [m, d] = md.split('/').map(Number), now = new Date();
+    let best = null;
+    for (const y of [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]) {
+      const t = new Date(y, m - 1, d);
+      if (!best || Math.abs(t - now) < Math.abs(best - now)) best = t;
+    }
+    return isoOf(best);
+  }
+  const toMin = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+  const clock = (min, ap) => {
+    min = ((min % 1440) + 1440) % 1440;
+    const h = Math.floor(min / 60), m = min % 60, h12 = h % 12 || 12;
+    return h12 + (m ? ':' + pad2(m) : '') + (ap ? (h < 12 ? 'a' : 'p') : '');
+  };
+  const range = (a, b) => clock(a, false) + '–' + clock(b, true);
+  const IMPACT = { max: 0, high: 1, med: 2, low: 3 };
+  const WDAY = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+  // Shifts as [start, end] minutes, from <time datetime="2026-11-30T10:30:00-07:00"> pairs (local wall time).
+  function shiftSpans(buttons) {
+    const out = [];
+    buttons.forEach(b => {
+      const t = [...b.querySelectorAll('time[datetime]')].map(x => x.getAttribute('datetime')).filter(v => /T\d\d:\d\d/.test(v));
+      if (t.length < 2) return;
+      const s = toMin(t[0].slice(11, 16));
+      let e = toMin(t[1].slice(11, 16));
+      if (e <= s) e += 1440;
+      out.push([s, e]);
+    });
+    return out;
+  }
+
+  // Everything the overlay shows for one date (iso) given the shifts scheduled that day.
+  function dayInfo(data, iso, spans) {
+    const cats = data.categories || {};
+    const events = data.events.filter(e => e.start <= iso && iso <= (e.end || e.start))
+      .sort((a, b) => (IMPACT[a.impact] ?? 3) - (IMPACT[b.impact] ?? 3));
+    const main = events.filter(e => !(cats[e.cat] || {}).defaultOff && e.impact !== 'low');
+    const nd = data.needs.days[iso];
+    const wd = WDAY[new Date(iso + 'T12:00:00').getDay()];
+    const need = nd || data.needs.normal[wd] ? { blocks: (nd || data.needs.normal[wd]).blocks || [], why: nd && nd.why, normal: !nd } : null;
+    const wx = (data.weather || []).find(w => w.date === iso);
+    let short = [], needH = 0, schedH = 0;
+    if (need && need.blocks.length) {
+      const STEP = 15, slots = 1440 * 2 / STEP;
+      const n = new Array(slots).fill(0), s = new Array(slots).fill(0);
+      need.blocks.forEach(b => { let a = toMin(b.start), e = toMin(b.end); if (e <= a) e += 1440; needH += b.n * (e - a) / 60; for (let t = a; t < e; t += STEP) n[t / STEP] += b.n; });
+      spans.forEach(([a, e]) => { schedH += (e - a) / 60; for (let t = Math.floor(a / STEP) * STEP; t < e; t += STEP) if (t >= 0 && t / STEP < slots) s[t / STEP]++; });
+      for (let i = 0; i < slots; i++) {
+        const gap = n[i] - s[i];
+        if (gap <= 0) continue;
+        const last = short[short.length - 1];
+        if (last && last.end === i * STEP) { last.end += STEP; last.gap = Math.max(last.gap, gap); }
+        else short.push({ start: i * STEP, end: (i + 1) * STEP, gap });
+      }
+    }
+    return { iso, events, main, need, wx, short, needH, schedH, cats };
+  }
+
+  // Small DOM builder (no innerHTML, in case the page enforces Trusted Types)
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in props || {}) {
+      if (k === 'style') el.style.cssText = props[k];
+      else if (k === 'cls') el.className = props[k];
+      else el.setAttribute(k, props[k]);
+    }
+    kids.flat(Infinity).forEach(c => { if (c != null && c !== false) el.append(c instanceof Node ? c : String(c)); });
+    return el;
+  }
+  const shortTime = t => (/^\d/.test(t || '') ? t.replace(/:00/, '').replace(/\s*([AP])M/i, (m, x) => x.toLowerCase()) : '');
+
+  // Compact strip: chips, weather, coverage line
+  function stripKids(info) {
+    const chips = info.main.slice(0, 2).map(e => h('span', { cls: 'tm-ev-chip', style: '--tm-ev-c:' + ((info.cats[e.cat] || {}).color || '#888') },
+      shortTime(e.time) ? h('b', null, shortTime(e.time) + ' ') : null, e.title));
+    if (info.main.length > 2) chips.push(h('span', { cls: 'tm-ev-more' }, '+' + (info.main.length - 2)));
+    const foot = [];
+    if (info.wx) foot.push(h('span', { cls: 'tm-ev-wx', title: info.wx.text }, info.wx.hi + '°' + (info.wx.pop >= 30 ? ' ' + info.wx.pop + '%' : '')));
+    if (info.need && info.need.blocks.length) {
+      if (info.short.length) {
+        const worst = info.short.reduce((a, b) => (b.gap > a.gap ? b : a));
+        foot.push(h('span', { cls: 'tm-ev-short' }, 'Short ' + worst.gap + ' · ' + range(worst.start, worst.end) + (info.short.length > 1 ? ' +' + (info.short.length - 1) : '')));
+      } else foot.push(h('span', { cls: 'tm-ev-ok' }, '✓ covered'));
+    }
+    return [chips.length ? h('div', { cls: 'tm-ev-chips' }, chips) : null, foot.length ? h('div', { cls: 'tm-ev-foot' }, foot) : null];
+  }
+
+  // Full details popover
+  let popFor = null;
+  function closePop() { document.getElementById('tm-sq-evpop')?.remove(); popFor = null; }
+  function openPop(anchor, info) {
+    closePop();
+    const blocks = (info.need ? info.need.blocks : []).slice().sort((a, b) => toMin(a.start) - toMin(b.start));
+    const p = h('div', { id: 'tm-sq-evpop', 'aria-label': 'Events and staffing' },
+      h('div', { cls: 'tm-ev-h' }, new Date(info.iso + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }),
+        info.wx ? h('span', { cls: 'tm-ev-dim' }, ' · ' + info.wx.text + ', ' + info.wx.hi + '°/' + info.wx.lo + '°, rain ' + info.wx.pop + '%') : null),
+      info.need ? [
+        h('div', { cls: 'tm-ev-sub' }, 'Staffing' + (info.need.normal ? ' (normal day)' : info.need.why ? ' · ' + info.need.why : '')),
+        blocks.map(b => h('div', null, (b.kind === 'rush' ? 'Rush +' : (b.shift[0].toUpperCase() + b.shift.slice(1)) + ' ×') + b.n + '  ' + range(toMin(b.start), toMin(b.end)))),
+        h('div', { cls: 'tm-ev-dim' }, 'Need ' + info.needH.toFixed(1) + ' h · scheduled ' + info.schedH.toFixed(1) + ' h'),
+        info.short.length ? info.short.map(s => h('div', { cls: 'tm-ev-short' }, 'Short ' + s.gap + ' · ' + range(s.start, s.end))) : h('div', { cls: 'tm-ev-ok' }, '✓ Every slot covered'),
+      ] : null,
+      h('div', { cls: 'tm-ev-sub' }, info.events.length ? 'Events' : 'No events listed'),
+      info.events.map(e => {
+        const low = e.impact === 'low' || (info.cats[e.cat] || {}).defaultOff;
+        return h('div', { cls: 'tm-ev-item' + (low ? ' tm-ev-low' : ''), style: '--tm-ev-c:' + ((info.cats[e.cat] || {}).color || '#888') },
+          h('div', null, h('b', null, e.title), e.src && /^https:\/\//.test(e.src) ? [' ', h('a', { href: e.src, target: '_blank', rel: 'noopener noreferrer' }, '↗')] : null),
+          h('div', { cls: 'tm-ev-dim' }, [e.time, e.doors ? 'doors ' + e.doors : '', e.venue].filter(Boolean).join(' · ')),
+          e.staff ? h('div', null, e.staff) : null,
+          e.note ? h('div', { cls: 'tm-ev-dim' }, e.note) : null);
+      }),
+      h('div', { cls: 'tm-ev-dim' }, h('a', { href: BOARD_URL.replace(/events\.json$/, ''), target: '_blank', rel: 'noopener noreferrer' }, 'Open the event board ↗')));
+    document.body.appendChild(p);
+    const r = anchor.getBoundingClientRect(), pw = p.offsetWidth;
+    p.style.left = Math.max(8, Math.min(innerWidth - pw - 8, r.left)) + 'px';
+    p.style.top = Math.min(r.bottom + 4, Math.max(8, innerHeight - p.offsetHeight - 8)) + 'px';
+    popFor = anchor;
+  }
+  document.addEventListener('click', e => {
+    const strip = e.target.closest && e.target.closest('.tm-ev');
+    if (strip) { e.preventDefault(); e.stopPropagation(); if (popFor === strip) return closePop(); const info = strip._tmInfo; if (info) openPop(strip, info); return; }
+    if (popFor && !(e.target.closest && e.target.closest('#tm-sq-evpop'))) closePop();
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && popFor) closePop(); }, true);
+
+  function putStrip(parent, info, cls, before) {
+    let el = parent.querySelector(':scope > .tm-ev');
+    const sig = JSON.stringify([info.main.map(e => e.title + e.time), info.wx, info.short, !!info.need, info.events.length]);
+    if (el && el.dataset.sig === sig) { el._tmInfo = info; return el; }
+    if (!el) { el = h('div', { cls: 'tm-ev ' + cls, role: 'button', tabindex: '0', title: 'Events and staffing (click for details)' }); before ? parent.insertBefore(el, before) : parent.appendChild(el); }
+    el.dataset.sig = sig;
+    el._tmInfo = info;
+    el.textContent = '';
+    stripKids(info).forEach(k => k && el.appendChild(k));
+    return el;
+  }
+
+  function renderEvents(table, timeline) {
+    const want = S.events && onPage();
+    const data = want ? loadBoard() : null;
+    if (!want || !data) { document.querySelectorAll('.tm-ev').forEach(el => el.remove()); if (!want) closePop(); return; }
+    if (table) {
+      table.querySelectorAll('thead th.schedule-table__date-header').forEach(th => {
+        const m = th.textContent.match(/(\d{1,2}\/\d{1,2})/);
+        if (!m) return;
+        const btns = [...table.querySelectorAll(`tbody td[data-test-weekday-column="${m[1]}"] .schedule-cell-button--existing`)]
+          .filter(b => !b.closest('.schedule-table__row--open-shift') && !/--(deleted|availability|time-off)\b/.test(b.className));
+        putStrip(th, dayInfo(data, isoFromMD(m[1]), shiftSpans(btns)), 'tm-ev-week');
+      });
+    } else if (timeline) {
+      const lbl = document.querySelector('[data-test-sq-date-filter-dropdown-trigger]');
+      const d = lbl && new Date(lbl.textContent.trim().replace(/^\w+,\s*/, ''));
+      if (!d || isNaN(d)) return;
+      const btns = [...timeline.querySelectorAll('.timeline-schedule-cell-button--existing')].filter(b => !/--(deleted|availability|time-off)\b/.test(b.className));
+      putStrip(timeline.parentElement, dayInfo(data, isoOf(d), shiftSpans(btns)), 'tm-ev-day', timeline);
+    }
+  }
+
   // ---- Main ------------------------------------------------------------------------
   let busy = false;
   function apply() {
@@ -669,7 +890,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       html.classList.toggle('tm-day', on && !table && !!timeline);
       applyTheme();
       applyNav();
-      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); return; }
+      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); closePop(); return; }
       ensureFont();
       setText(styleEl('tm-sq-base'), BASE_CSS);
       setText(styleEl('tm-sq-themecss'), THEME_CSS + SHIFT_CSS);
@@ -680,6 +901,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       lastTable = table;
       captureColors();
       buildBar(table);
+      renderEvents(table, timeline);
       snapCols(table);
       fit(table);
       watchLayout();
@@ -702,7 +924,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 120); };
   new MutationObserver(muts => {
     // ignore changes inside our own bar and panel
-    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme'))) return;
+    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop'))) return;
     schedule();
   }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', schedule);

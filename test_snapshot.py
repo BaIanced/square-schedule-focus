@@ -38,9 +38,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('view'); ap.add_argument('settings', nargs='?', default='{}')
     ap.add_argument('--shot'); ap.add_argument('--js'); ap.add_argument('--w', type=int, default=1600); ap.add_argument('--h', type=int, default=900); ap.add_argument('--dpr', type=float, default=1)
+    ap.add_argument('--board', help='events.json served to the script through a GM_xmlhttpRequest stub')
     a = ap.parse_args()
     html = pathlib.Path(SNAPS[a.view]).read_text(encoding='utf-8', errors='replace')
-    src = SCRIPT.read_text()
+    src = SCRIPT.read_text(encoding='utf-8')
     errors = []
     with sync_playwright() as p:
         # installed Chrome, else Brave, else Edge, else Playwright's own Chromium (`playwright install chromium`)
@@ -57,8 +58,12 @@ def main():
         pg.route('**/*', lambda r: r.fulfill(status=200, content_type='text/html', body=html) if r.request.url == URL else r.abort())
         pg.goto(URL, wait_until='domcontentloaded')
         pg.evaluate("s => localStorage.setItem('sqFocusViewV2', s)", a.settings)
+        if a.board:
+            # Stub Tampermonkey's GM_xmlhttpRequest with a local copy of the event board (async, like the real one)
+            pg.evaluate("b => { localStorage.removeItem('sqFocusEvents'); window.GM_xmlhttpRequest = o => setTimeout(() => o.onload({ status: 200, responseText: b }), 50); }",
+                        pathlib.Path(a.board).read_text(encoding='utf-8'))
         pg.add_script_tag(content=src)
-        pg.wait_for_timeout(600)
+        pg.wait_for_timeout(900)
         res = pg.evaluate(CHECKS)
         if a.js:
             res['js'] = pg.evaluate(a.js)
