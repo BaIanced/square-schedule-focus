@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      3.0.0-exp.2
+// @version      3.0.0-exp.3
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle

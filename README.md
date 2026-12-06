@@ -36,6 +36,33 @@ It also:
 
 Settings are saved in your browser (localStorage), per computer.
 
+## Coach (experimental branch)
+**Coach** in the bar (Week view) checks the schedule on the page and opens a panel. The number on the button counts problems and warnings. Everything is computed in the browser from the shifts on screen; nothing is sent anywhere.
+- **Checks**: weekly overtime (over 40 h, warning from 36 h), long shifts (over 10 h), short shifts (under 3 h), less than 10 h rest between shifts, overlapping shifts, split shifts, shifts on time off or outside availability, more than 6 days in a row, unassigned open shifts and unpublished changes. Unpublished shifts count; staged deletions don't. Thresholds are under **Rules and forecast** in the panel.
+- **Overtime workweek**: by default the overtime week is the week the schedule shows. If Square's workweek (Team settings) starts on another day or hour, set it under Rules. The other part of that workweek comes from the last time you opened the week before or after in this browser; until then the panel says so.
+- **Badges**: a dot on each shift with an issue (red problem, amber warning, blue note; hover for the reason), and each person's hours turn amber or red near or over overtime. Click an issue in the panel to jump to the shift.
+- **Coverage sparklines**: under each date, people on the floor by 15 minutes, with the needed headcount as a dashed line and short windows in red. Shifts past midnight count on the next morning. The need comes from your forecast pack if one is loaded, else from the Events board's staffing blocks.
+- **Gap filler**: under each "short" issue, up to three people who are free, available (or availability unknown, marked "?"), not on time off, stay under overtime and keep their rest. Their button adds the shift through Square's own Add-shift sheet, the same as the right-click menu (Ctrl+Z undoes it).
+- **Publish heads-up**: clicking Publish with open problems shows a toast with a link to the panel. Publishing itself is never blocked or changed.
+
+### Forecast pack
+An optional JSON file with expected sales by hour, which you make yourself from your own sales history (for example with a private script). Load it with **Rules and forecast → Load forecast…**. Needed headcount per hour = sales that hour ÷ sales per labor hour, at least 1 when there are any sales.
+
+```json
+{
+  "v": 1,
+  "made": "2026-12-05",
+  "splh": 90,
+  "weekday": { "sun": [24 numbers], "mon": [...], "tue": [...], "wed": [...], "thu": [...], "fri": [...], "sat": [...] },
+  "dates": { "2026-12-31": { "sales": [24 numbers], "note": "New Year's Eve", "lift": 0.35 } }
+}
+```
+- `weekday`: expected sales for each hour (0 = midnight to 1 am) of a normal day. Days left out get no forecast. Values must be numbers ≥ 0; a file with a bad weekday list is refused and the loaded pack stays.
+- `dates` (optional): special dates (`YYYY-MM-DD`). `sales` replaces the weekday curve for that date (a bad list falls back to the weekday curve), `note` is shown in the panel, `lift` is the change vs a normal same weekday (0.35 = +35%).
+- `splh` (optional): sales per labor hour. The panel's own setting overrides it. Without either, the forecast only shows totals.
+
+**Privacy**: the file is read in the browser and kept in this browser's localStorage (`sqFocusForecast`). It is never uploaded, and the script contains no sales data. **Remove** deletes it. The Coach also keeps the last 16 weeks it has seen (hours per day, and each person's shift times under a hash of their name, no names) in localStorage (`sqFocusWeeks`) for the overtime-workweek and cross-week checks.
+
 The only network request the script makes is a read of the board's public `events.json` (`BOARD_URL` at the top of the script), at most once an hour, cached in localStorage. Nothing from Square leaves the browser: coverage is counted in the page. The script declares `@connect baianced.github.io` for this, so Tampermonkey may ask you to confirm the update.
 
 ## Testing without touching Square
@@ -44,7 +71,8 @@ The only network request the script makes is a read of the board's public `event
 ```
 python test_snapshot.py week "{\"theme\":\"warm\",\"shape\":\"mix\",\"fillPct\":25}" --shot test.png
 python test_snapshot.py week "{}" --board events.json   # stub the event board with a local file
-python test_snapshot.py week "{}" --js "$(cat test_menu_mock.js)"   # right-click menu against a mock shift sheet (bash)
+python test_snapshot.py week "{}" --js "($(cat test_menu_mock.js))()"   # right-click menu against a mock shift sheet (bash)
+python test_snapshot.py week "{}" --js "($(cat test_coach_mock.js))()"   # Coach checks on synthetic shifts (bash)
 ```
 
 ## Notes
