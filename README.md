@@ -37,12 +37,13 @@ It also:
 Settings are saved in your browser (localStorage), per computer.
 
 ## Coach (experimental branch)
-**Coach** in the bar (Week view) checks the schedule on the page and opens a panel. The number on the button counts problems and warnings. Everything is computed in the browser from the shifts on screen; nothing is sent anywhere.
+**Coach** in the bar checks the schedule on the page and opens a panel. The number on the button counts problems and warnings. Everything is computed in the browser from the shifts on screen; nothing is sent anywhere.
 - **Checks**: weekly overtime (over 40 h, warning from 36 h), long shifts (over 10 h), short shifts (under 3 h), less than 10 h rest between shifts, overlapping shifts, split shifts, shifts on time off or outside availability, more than 6 days in a row, unassigned open shifts and unpublished changes. Unpublished shifts count; staged deletions don't. Thresholds are under **Rules and forecast** in the panel.
 - **Overtime workweek**: by default the overtime week is the week the schedule shows. If Square's workweek (Team settings) starts on another day or hour, set it under Rules. The other part of that workweek comes from the last time you opened the week before or after in this browser; until then the panel says so.
 - **Badges**: a dot on each shift with an issue (red problem, amber warning, blue note; hover for the reason), and each person's hours turn amber or red near or over overtime. Click an issue in the panel to jump to the shift.
 - **Coverage sparklines**: under each date, people on the floor by 15 minutes, with the needed headcount as a dashed line and short windows in red. Shifts past midnight count on the next morning. The need comes from your forecast pack if one is loaded, else from the Events board's staffing blocks.
 - **Gap filler**: under each "short" issue, up to three people who are free, available (or availability unknown, marked "?"), not on time off, stay under overtime and keep their rest. Their button adds the shift through Square's own Add-shift sheet, the same as the right-click menu (Ctrl+Z undoes it).
+- **Day view**: a coverage sparkline above the timeline (hours, peak, short windows, problem count; click it for the panel), the same dots on shifts, and the same checks for that day. Overtime, rest and days in a row there use the week as you last saw it in Week view. The gap filler is Week view only.
 - **Publish heads-up**: clicking Publish with open problems shows a toast with a link to the panel. Publishing itself is never blocked or changed.
 
 ### Forecast pack
@@ -73,6 +74,7 @@ python test_snapshot.py week "{\"theme\":\"warm\",\"shape\":\"mix\",\"fillPct\":
 python test_snapshot.py week "{}" --board events.json   # stub the event board with a local file
 python test_snapshot.py week "{}" --js "($(cat test_menu_mock.js))()"   # right-click menu against a mock shift sheet (bash)
 python test_snapshot.py week "{}" --js "($(cat test_coach_mock.js))()"   # Coach checks on synthetic shifts (bash)
+python test_snapshot.py day "{}" --js "($(cat test_coach_day_mock.js))()"   # Day-view Coach (bash)
 ```
 
 ## Notes

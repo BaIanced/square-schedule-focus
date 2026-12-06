@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      3.0.0-exp.3
+// @version      3.0.0-exp.4
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -232,6 +232,22 @@ html:not(.tm-sq-on) #tm-sq-ctx, html:not(.tm-sq-on) #tm-sq-toast { display:none 
   const COACH_CSS = `
 /* Coach: badges, hours, sparklines, panel */
 html.tm-sq-on .schedule-cell-button[data-tm-co] { position:relative; }
+html.tm-sq-on .timeline-schedule-cell-button[data-tm-co]::after { content:""; position:absolute; top:3px; right:3px; width:8px; height:8px; border-radius:50%; pointer-events:none; z-index:2; box-shadow:0 0 0 1.5px rgba(0,0,0,.45); }
+html.tm-sq-on .timeline-schedule-cell-button[data-tm-co=err]::after { background:#ef4444; }
+html.tm-sq-on .timeline-schedule-cell-button[data-tm-co=warn]::after { background:#f5b942; }
+html.tm-sq-on .timeline-schedule-cell-button[data-tm-co=info]::after { background:#60a5fa; }
+html.tm-sq-on .timeline-table__column--left__content--schedule__summary__duration[data-tm-co=warn] { color:#d97706 !important; font-weight:700; }
+html.tm-sq-on .timeline-table__column--left__content--schedule__summary__duration[data-tm-co=err] { color:#ef4444 !important; font-weight:700; }
+html.tm-sq-on .tm-co-dayspark { display:block; margin:4px 0 6px; padding:5px 8px 2px; border:1px solid var(--tm-grid, #e0e0e0); border-radius:6px; background:var(--tm-surface, #fff); color:var(--tm-text, #1a1a1a); font:500 12px/1.3 Arial, sans-serif; cursor:pointer; }
+html.tm-sq-on .tm-co-dayspark:focus-visible { outline:2px solid var(--tm-accent, #3d7be0); }
+html.tm-sq-on .tm-co-dayhead { margin-bottom:3px; }
+html.tm-sq-on .tm-co-dayhead .tm-ev-short, html.tm-sq-on .tm-co-cnt.tm-co-err { color:#ef4444; font-weight:700; }
+html.tm-sq-on .tm-co-dayhead .tm-ev-ok { color:#16a34a; }
+html.tm-sq-on .tm-co-cnt.tm-co-warn { color:#d97706; font-weight:700; }
+html.tm-sq-on .tm-co-dayspark svg { display:block; width:100%; height:26px; }
+html.tm-sq-on .tm-co-ticks { position:relative; height:14px; font-size:10px; opacity:.75; }
+html.tm-sq-on .tm-co-ticks span { position:absolute; top:1px; transform:translateX(-50%); white-space:nowrap; }
+html.tm-sq-on .tm-co-ticks span:first-child { transform:none; }
 html.tm-sq-on .schedule-cell-button[data-tm-co]::after { content:""; position:absolute; top:2px; right:2px; width:7px; height:7px; border-radius:50%; pointer-events:none; box-shadow:0 0 0 1.5px rgba(0,0,0,.45); }
 html.tm-sq-on .schedule-cell-button[data-tm-co=err]::after { background:#ef4444; }
 html.tm-sq-on .schedule-cell-button[data-tm-co=warn]::after { background:#f5b942; }
@@ -729,7 +745,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     if (week) mk('Fit', S.fit ? 'on' : '', () => { S.fit = !S.fit; }, 'Fit every team member on screen');
     mk('Events', S.events ? 'on' : '', () => { S.events = !S.events; }, 'Events, weather and staffing needs from the Warehouse Event Board');
     mk('Read', S.read ? 'on' : '', () => { S.read = !S.read; }, 'Readability: font, spacing, row stripes, row highlight');
-    if (week) mk(coach.count ? 'Coach ' + coach.count : 'Coach', coachOpen ? 'on' : coach.count ? 'warn' : '', () => { toggleCoach(); }, 'Schedule checks, coverage and gap filling' + (coach.count ? ' · ' + coach.count + ' to look at' : ''));
+    mk(coach.count ? 'Coach ' + coach.count : 'Coach', coachOpen ? 'on' : coach.count ? 'warn' : '', () => { toggleCoach(); }, 'Schedule checks, coverage and gap filling' + (coach.count ? ' · ' + coach.count + ' to look at' : ''));
     mk('Colors', panelOpen ? 'on' : '', () => { togglePanel(); }, 'Theme and custom colors');
   }
 
@@ -943,11 +959,11 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
         putStrip(th, dayInfo(data, isoFromMD(m[1]), shiftSpans(btns)), 'tm-ev-week');
       });
     } else if (timeline) {
-      const lbl = document.querySelector('[data-test-sq-date-filter-dropdown-trigger]');
-      const d = lbl && new Date(lbl.textContent.trim().replace(/^\w+,\s*/, ''));
-      if (!d || isNaN(d)) return;
-      const btns = [...timeline.querySelectorAll('.timeline-schedule-cell-button--existing')].filter(b => !/--(deleted|availability|time-off)\b/.test(b.className));
-      putStrip(timeline.parentElement, dayInfo(data, isoOf(d), shiftSpans(btns)), 'tm-ev-day', timeline);
+      const iso = dayDate();
+      if (!iso) return;
+      const strip = putStrip(timeline.parentElement, dayInfo(data, iso, dayButtons(timeline).map(daySpan).filter(Boolean)), 'tm-ev-day', timeline);
+      const ds = document.querySelector('.tm-co-dayspark');
+      if (ds && strip.nextElementSibling !== ds) strip.after(ds);
     }
   }
 
@@ -1465,18 +1481,22 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     let isos = mds.map((_, i) => isoAdd(iso0, i));
     if (!isos.every((iso, i) => sameMD(mdOfIso(iso), mds[i]))) isos = mds.map(isoFromMD);
     const cache = wkGet(), prev = cache[isoAdd(iso0, -7)], next = cache[isoAdd(iso0, 7)];
-    const ghosts = (wk, off, k) => ((wk && wk.people && wk.people[k]) || []).map(([s, e, dur]) => {
-      const di = Math.floor(s / 1440) + off / 1440;
-      return { s: s + off, e: e + off, dst: dur - (e - s), di, md: mdOfIso(isoAdd(iso0, di)), ghost: true };
-    });
     people.forEach(p => {
-      p.shifts.sort((a, b) => a.s - b.s);
-      p.hours = p.shifts.reduce((a, x) => a + (x.e - x.s + x.dst) / 60, 0);
       const k = hashKey(p.who);
-      p.prev = ghosts(prev, -WEEK, k); p.next = ghosts(next, WEEK, k);
-      p.all = p.prev.concat(p.shifts, p.next).sort((a, b) => a.s - b.s);
+      p.prev = ghostsOf(prev, -WEEK, k, iso0); p.next = ghostsOf(next, WEEK, k, iso0);
+      linkShifts(p, []);
     });
     return { mds, isos, iso0, ths: hd.map(c => c.th), people, open, staged, deleted, prev, next };
+  }
+  // Shifts of a cached week as read-only "ghosts" (no button), at offset off from the week being checked
+  const ghostsOf = (wk, off, k, iso0, skipDay) => ((wk && wk.people && wk.people[k]) || []).filter(([s]) => Math.floor(s / 1440) !== skipDay).map(([s, e, dur]) => {
+    const di = Math.floor(s / 1440) + off / 1440;
+    return { s: s + off, e: e + off, dst: dur - (e - s), di, md: mdOfIso(isoAdd(iso0, di)), ghost: true };
+  });
+  function linkShifts(p, same) {
+    p.shifts.sort((a, b) => a.s - b.s);
+    p.hours = p.shifts.reduce((a, x) => a + (x.e - x.s + x.dst) / 60, 0);
+    p.all = p.prev.concat(same, p.shifts, p.next).sort((a, b) => a.s - b.s);
   }
   // Overtime weeks that overlap the shown week: one when the workweek starts with the schedule's week,
   // else the one ending and the one starting inside it (each needs the cached week on that side).
@@ -1553,11 +1573,12 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     });
     return out.sort((x, y) => (y.known - x.known) || (x.sameDay - y.sameDay) || (x.hrs - y.hrs)).slice(0, 3);
   }
-  function coachIssues(M, cfg) {
-    const out = [], add = (sev, rule, msg, sh, el) => { const it = { sev, rule, msg, sh: [].concat(sh || []).filter(x => !x.ghost), el }; out.push(it); return it; };
+  const issueList = () => { const out = []; out.add = (sev, rule, msg, sh, el) => { const it = { sev, rule, msg, sh: [].concat(sh || []).filter(x => !x.ghost), el }; out.push(it); return it; }; return out; };
+  function personIssues(M, cfg, add) {
     M.people.forEach(p => {
       const sh = p.shifts, who = p.who;
       p.ot = otOf(M, p, cfg);
+      if (M.dayOnly && !M.wk) p.ot.top.hrs = 0;
       const w = p.ot.top, wk = p.ot.split ? ' in workweek from ' + wkLabel(M, w) + (w.full ? '' : ', other week not seen yet') : '';
       if (w.hrs > cfg.otWeek) add('err', 'ot', who + ': ' + fh(w.hrs) + ' (over ' + cfg.otWeek + ')' + wk, sh, p.tr);
       else if (w.hrs >= cfg.otWarn) add('warn', 'ot', who + ': ' + fh(w.hrs) + ' (near ' + cfg.otWeek + ')' + wk, sh, p.tr);
@@ -1591,6 +1612,10 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       }
       if (best > cfg.maxStreak) add('warn', 'streak', who + ': ' + best + ' days in a row', sh, p.tr);
     });
+  }
+  function coachIssues(M, cfg) {
+    const out = issueList(), add = out.add;
+    personIssues(M, cfg, add);
     const ws = weekSlots(M), wn = new Array(8 * NS).fill(0), src = [];
     M.isos.forEach((iso, di) => { const nd = needSlots(iso); if (nd) { src[di] = nd.src; nd.n.forEach((v, i) => { wn[di * NS + i] += v; }); } });
     M.days = M.mds.map((md, di) => {
@@ -1606,8 +1631,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     return out;
   }
   const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
-  function spark(d, lo, hi, max) {
-    const W = 120, H = 18, x = i => ((i * SL - lo) / (hi - lo)) * W, y = v => H - (v / max) * (H - 1);
+  function spark(d, lo, hi, max, H = 18) {
+    const W = 120, x = i => ((i * SL - lo) / (hi - lo)) * W, y = v => H - (v / max) * (H - 1);
     const a = lo / SL, b = hi / SL;
     let area = 'M' + x(a) + ',' + H, line = '';
     for (let i = a; i < b; i++) area += 'L' + x(i) + ',' + y(d.s[i]) + 'L' + x(i + 1) + ',' + y(d.s[i]);
@@ -1619,41 +1644,150 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     return svg;
   }
   let coach = { issues: [], M: null, count: 0 };
-  function renderCoach(table) {
+  // ---- Day view: the same checks for the day on screen. Overtime, rest and days in a row use the
+  // last-seen Week of that date (cache), since the Day page shows one day only.
+  const clockMin = t => { const m = /(\d{1,2})(?::(\d\d))?\s*([ap])\.?m/i.exec(t || ''); return m ? (+m[1] % 12) * 60 + (+m[2] || 0) + (/p/i.test(m[3]) ? 720 : 0) : null; };
+  // Day shifts carry their times only in aria-label ("Shift scheduled from 10:30 am to 7:30 pm")
+  function daySpan(b) {
+    const m = /(\d{1,2}(?::\d\d)?\s*[ap]\.?m)\D+?(\d{1,2}(?::\d\d)?\s*[ap]\.?m)/i.exec(b.getAttribute('aria-label') || '');
+    if (!m) return spanOf(b) || null;
+    const s = clockMin(m[1]);
+    let e = clockMin(m[2]);
+    if (e <= s) e += 1440;
+    return [s, e];
+  }
+  function dayDate() {
+    const lbl = document.querySelector('[data-test-sq-date-filter-dropdown-trigger]');
+    const d = lbl && new Date(lbl.textContent.trim().replace(/^\w+,\s*/, ''));
+    return d && !isNaN(d) ? isoOf(d) : null;
+  }
+  const dayRowKey = tr => { const c = tr.querySelector('.timeline-table__column--left__content--schedule'); const t = c && [...c.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()); return t ? t.textContent.trim() : ''; };
+  const dayButtons = timeline => [...timeline.querySelectorAll('.timeline-schedule-cell-button--existing')].filter(b => {
+    const tr = b.closest('tr');
+    return !/--(deleted|availability|time-off)\b/.test(b.className) && !(tr && (/open-shift/.test(tr.className) || /^open shifts?$/i.test(dayRowKey(tr))));
+  });
+  function dayModel(timeline) {
+    const iso = dayDate();
+    if (!iso) return null;
+    const cache = wkGet();
+    let iso0 = iso, di = 0, wk = null;
+    for (let i = 0; i < 7; i++) { const k = isoAdd(iso, -i); if (cache[k]) { iso0 = k; di = i; wk = cache[k]; break; } }
+    const md = mdOfIso(iso), people = new Map();
+    let staged = 0, deleted = 0;
+    timeline.querySelectorAll('tbody tr').forEach(tr => {
+      const who = dayRowKey(tr);
+      // The Day view's open-shift row has no class of its own: known by its label (English UI)
+      if (!who || /open-shift/.test(tr.className) || /^open shifts?$/i.test(who)) return;
+      let p = people.get(who);
+      if (!p) people.set(who, p = { who, tr, shifts: [], off: new Set(), avail: {}, tds: {} });
+      tr.querySelectorAll('.timeline-schedule-cell-button').forEach(b => {
+        const c = b.className;
+        if (/--time-off\b/.test(c)) { p.off.add(di); return; }
+        if (/--availability\b/.test(c)) { const a = parseAvail(b.textContent); if (a) p.avail[di] = a; return; }
+        if (!/--existing\b/.test(c)) return;
+        if (/--deleted\b/.test(c)) { deleted++; return; }
+        if (/--staged\b/.test(c)) staged++;
+        const sp = daySpan(b);
+        if (sp) p.shifts.push({ b, di, md, s: di * 1440 + sp[0], e: di * 1440 + sp[1], dst: 0, job: '' });
+      });
+    });
+    const prev = cache[isoAdd(iso0, -7)], next = cache[isoAdd(iso0, 7)];
+    people.forEach(p => {
+      const k = hashKey(p.who);
+      p.prev = ghostsOf(prev, -WEEK, k, iso0); p.next = ghostsOf(next, WEEK, k, iso0);
+      linkShifts(p, ghostsOf(wk, 0, k, iso0, di));
+    });
+    return { dayOnly: true, di, wk, mds: [md], isos: [iso], iso0, ths: [], people, open: [], staged, deleted, prev, next };
+  }
+  function dayIssues(M, cfg) {
+    const out = issueList(), add = out.add, di = M.di, iso = M.isos[0], md = M.mds[0];
+    personIssues(M, cfg, add);
+    const s = new Array(NS).fill(0);
+    M.people.forEach(p => p.all.forEach(x => { for (let i = Math.max(0, Math.floor((x.s - di * 1440) / SL)); i < NS && i * SL < x.e - di * 1440; i++) s[i]++; }));
+    const nd = needSlots(iso), pd = needSlots(isoAdd(iso, -1)), n = new Array(NS).fill(0);
+    if (nd) nd.n.slice(0, NS).forEach((v, i) => { n[i] += v; });
+    if (pd) pd.n.slice(NS).forEach((v, i) => { n[i] += v; });
+    const need = nd || n.some(v => v) ? { n, src: (nd || pd).src } : null, short = need ? shortWins(n, s) : [];
+    const el = document.querySelector('.tm-co-dayspark');
+    short.forEach(w => add(w.gap > 1 ? 'err' : 'warn', 'cover', md + ': short ' + w.gap + ' · ' + range(w.start, w.end) + ' (' + need.src + ')', null, el));
+    const hours = [...M.people.values()].reduce((a, p) => a + p.hours, 0);
+    M.days = [{ md, iso, s, need, short, th: null, hours, fc: fcDay(iso) }];
+    if (M.staged || M.deleted) add('info', 'pending', 'Not published yet: ' + M.staged + ' new/changed, ' + M.deleted + ' deletion' + (M.deleted === 1 ? '' : 's'));
+    return out;
+  }
+  const sparkTitle = d => 'Coach: on the floor by 15 min' + (d.need ? ' vs needed (' + d.need.src + ')' : '') + ' · peak ' + Math.max(...d.s) + (Math.max(...d.s) ? ' at ' + fmt(d.s.indexOf(Math.max(...d.s)) * SL) : '') + ' · ' + fh(d.hours) + (d.fc ? ' · forecast $' + Math.round(d.fc.total) + (d.hours ? ', $' + Math.round(d.fc.total / d.hours) + '/labor h' : '') : '');
+  // x range: earliest to latest slot with people or need, whole hours
+  function sparkRange(days) {
+    const all = days.flatMap(d => d.s.map((v, i) => (v || (d.need && d.need.n[i]) ? i : -1)).filter(i => i >= 0));
+    return [all.length ? Math.floor(Math.min(...all) / 4) * 60 : 360, all.length ? Math.min(1440, Math.ceil((Math.max(...all) + 1) / 4) * 60) : 1380, Math.max(1, ...days.flatMap(d => d.s.concat(d.need ? d.need.n : [])))];
+  }
+  function renderDaySpark(timeline, M, issues, cfg) {
+    let el = document.querySelector('.tm-co-dayspark');
+    if (!M || !cfg.spark) { if (el) el.remove(); return; }
+    const d = M.days[0], [lo, hi, max] = sparkRange([d]);
+    const err = issues.filter(i => i.sev === 'err').length, warn = issues.filter(i => i.sev === 'warn').length;
+    const sig = [lo, hi, max, d.s.join(), d.need ? d.need.n.join() + d.need.src : '', d.hours, d.fc ? d.fc.total : '', err, warn, issues.map(i => i.msg).join()].join('|');
+    if (el && el.dataset.sig === sig && el.nextElementSibling === timeline) return;
+    if (!el) {
+      el = h('div', { cls: 'tm-co-dayspark', role: 'button', tabindex: '0' });
+      el.addEventListener('click', () => toggleCoach(true));
+      el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleCoach(true); } });
+    }
+    if (el.nextElementSibling !== timeline) timeline.parentElement.insertBefore(el, timeline);
+    el.dataset.sig = sig;
+    el.title = sparkTitle(d) + ' · click for details';
+    el.textContent = '';
+    const worst = d.short.reduce((a, b) => (!a || b.gap > a.gap ? b : a), null);
+    el.appendChild(h('div', { cls: 'tm-co-dayhead' }, h('b', null, 'Coach'), ' ' + fh(d.hours) + ' · peak ' + Math.max(...d.s),
+      d.need ? (worst ? h('span', { cls: 'tm-ev-short' }, ' · Short ' + worst.gap + ' · ' + range(worst.start, worst.end) + (d.short.length > 1 ? ' +' + (d.short.length - 1) : '')) : h('span', { cls: 'tm-ev-ok' }, ' · ✓ covered')) : null,
+      err ? h('span', { cls: 'tm-co-cnt tm-co-err' }, ' · ' + err + ' problem' + (err > 1 ? 's' : '')) : null,
+      warn ? h('span', { cls: 'tm-co-cnt tm-co-warn' }, ' · ' + warn + ' warning' + (warn > 1 ? 's' : '')) : null));
+    el.appendChild(spark(d, lo, hi, max, 26));
+    const ticks = h('div', { cls: 'tm-co-ticks' }), step = hi - lo > 720 ? 180 : 120;
+    for (let m = Math.ceil(lo / step) * step; m <= hi; m += step) ticks.appendChild(h('span', { style: 'left:' + ((m - lo) / (hi - lo) * 100) + '%' }, clock(m, true)));
+    el.appendChild(ticks);
+  }
+  function renderCoach(table, timeline) {
     const cfg = coCfg();
-    const M = onPage() && table ? weekModel(table) : null;
-    document.querySelectorAll('[data-tm-co]').forEach(el => { if (!M || !el.isConnected) el.removeAttribute('data-tm-co'); });
-    if (!M) { document.querySelectorAll('.tm-co-spark').forEach(el => el.remove()); coach = { issues: [], M: null, count: 0 }; refreshCoach(); return; }
-    const issues = coachIssues(M, cfg), rank = { err: 3, warn: 2, info: 1 }, mark = new Map();
-    rememberWeek(M);
-    issues.forEach(it => it.sh.forEach(x => { const cur = mark.get(x.b); if (!cur || rank[it.sev] > rank[cur.sev]) mark.set(x.b, { sev: it.sev, msg: [] }); (mark.get(x.b).msg).push(it.msg); }));
-    document.querySelectorAll('.schedule-table [data-tm-co]').forEach(el => { if (!mark.has(el) && !el.matches('.schedule-table__row__cell--header__summary__duration')) el.removeAttribute('data-tm-co'); });
+    const M = !onPage() ? null : table ? weekModel(table) : timeline ? dayModel(timeline) : null;
+    if (!M) {
+      document.querySelectorAll('[data-tm-co]').forEach(el => el.removeAttribute('data-tm-co'));
+      document.querySelectorAll('.tm-co-spark, .tm-co-dayspark').forEach(el => el.remove());
+      coach = { issues: [], M: null, count: 0 }; refreshCoach(); return;
+    }
+    const issues = M.dayOnly ? dayIssues(M, cfg) : coachIssues(M, cfg), rank = { err: 3, warn: 2, info: 1 }, mark = new Map();
+    if (!M.dayOnly) rememberWeek(M);
+    issues.forEach(it => it.sh.forEach(x => { if (!x.b) return; const cur = mark.get(x.b); if (!cur || rank[it.sev] > rank[cur.sev]) mark.set(x.b, { sev: it.sev, msg: [] }); (mark.get(x.b).msg).push(it.msg); }));
+    const DUR = '.schedule-table__row__cell--header__summary__duration, .timeline-table__column--left__content--schedule__summary__duration';
+    document.querySelectorAll('[data-tm-co]').forEach(el => { if (!mark.has(el) && !el.matches(DUR)) el.removeAttribute('data-tm-co'); });
     mark.forEach((v, b) => { if (b.getAttribute('data-tm-co') !== v.sev) b.setAttribute('data-tm-co', v.sev); const t = 'Coach: ' + v.msg.join('; '); if (b.title !== t) b.title = t; });
     M.people.forEach(p => {
-      const dur = p.tr && p.tr.querySelector('.schedule-table__row__cell--header__summary__duration');
+      const dur = p.tr && p.tr.querySelector(DUR);
       if (!dur) return;
+      if (M.dayOnly && !M.wk) { dur.removeAttribute('data-tm-co'); return; }
       const ot = p.ot.top.hrs, lv = ot > cfg.otWeek ? 'err' : ot >= cfg.otWarn ? 'warn' : 'ok';
       if (dur.getAttribute('data-tm-co') !== lv) dur.setAttribute('data-tm-co', lv);
-      const t = fh(p.hours) + ' incl. unpublished · ' + new Set(p.shifts.map(x => x.di)).size + ' days' + (p.ot.split ? ' · workweek from ' + wkLabel(M, p.ot.top) + ': ' + fh(ot) : '');
+      const t = M.dayOnly ? 'Coach: ' + fh(ot) + ' in the week (last time you opened it in Week view, with this day as shown)' :
+        fh(p.hours) + ' incl. unpublished · ' + new Set(p.shifts.map(x => x.di)).size + ' days' + (p.ot.split ? ' · workweek from ' + wkLabel(M, p.ot.top) + ': ' + fh(ot) : '');
       if (dur.title !== t) dur.title = t;
     });
-    // Sparklines share one x range (earliest start to latest end in the week) and one y scale
-    const all = M.days.flatMap(d => d.s.map((v, i) => (v || (d.need && d.need.n[i]) ? i : -1)).filter(i => i >= 0));
-    const lo = all.length ? Math.floor(Math.min(...all) / 4) * 60 : 360, hi = all.length ? Math.min(1440, Math.ceil((Math.max(...all) + 1) / 4) * 60) : 1380;
-    const max = Math.max(1, ...M.days.flatMap(d => d.s.concat(d.need ? d.need.n : [])));
-    M.days.forEach(d => {
-      if (!d.th) return;
-      let el = d.th.querySelector(':scope > .tm-co-spark');
-      if (!cfg.spark) { if (el) el.remove(); return; }
-      const sig = [lo, hi, max, d.s.join(), d.need ? d.need.n.join() + d.need.src : '', d.hours, d.fc ? d.fc.total : ''].join('|');
-      if (el && el.dataset.sig === sig) return;
-      if (!el) { el = h('div', { cls: 'tm-co-spark' }); d.th.appendChild(el); }
-      el.dataset.sig = sig;
-      const peak = Math.max(...d.s), at = d.s.indexOf(peak);
-      el.title = 'Coach: on the floor by 15 min' + (d.need ? ' vs needed (' + d.need.src + ')' : '') + ' · peak ' + peak + (peak ? ' at ' + fmt(at * SL) : '') + ' · ' + fh(d.hours) + (d.fc ? ' · forecast $' + Math.round(d.fc.total) + (d.hours ? ', $' + Math.round(d.fc.total / d.hours) + '/labor h' : '') : '');
-      el.textContent = '';
-      el.appendChild(spark(d, lo, hi, max));
-    });
+    if (M.dayOnly) renderDaySpark(timeline, M, issues, cfg);
+    else {
+      // Sparklines share one x range (earliest start to latest end in the week) and one y scale
+      const [lo, hi, max] = sparkRange(M.days);
+      M.days.forEach(d => {
+        if (!d.th) return;
+        let el = d.th.querySelector(':scope > .tm-co-spark');
+        if (!cfg.spark) { if (el) el.remove(); return; }
+        const sig = [lo, hi, max, d.s.join(), d.need ? d.need.n.join() + d.need.src : '', d.hours, d.fc ? d.fc.total : ''].join('|');
+        if (el && el.dataset.sig === sig) return;
+        if (!el) { el = h('div', { cls: 'tm-co-spark' }); d.th.appendChild(el); }
+        el.dataset.sig = sig;
+        el.title = sparkTitle(d);
+        el.textContent = '';
+        el.appendChild(spark(d, lo, hi, max));
+      });
+    }
     const n = issues.filter(i => i.sev !== 'info').length;
     coach = { issues, M, count: n, cfg };
     refreshCoach();
@@ -1698,9 +1832,10 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const close = h('button', { type: 'button', cls: 'tm-co-x', 'aria-label': 'Close' }, '×');
     close.addEventListener('click', () => toggleCoach(false));
     p.appendChild(h('div', { cls: 'tm-head' }, 'Coach', close));
-    if (!M) { p.appendChild(h('div', { cls: 'tm-ev-dim' }, 'Open the Week view to check the schedule.')); return; }
+    if (!M) { p.appendChild(h('div', { cls: 'tm-ev-dim' }, 'Open the Week or Day view to check the schedule.')); return; }
+    if (M.dayOnly) p.appendChild(h('div', { cls: 'tm-ev-dim' }, M.wk ? 'Day view: overtime, rest and days in a row use this week as last seen in Week view.' : 'Day view: open this week once in Week view for overtime, rest and days-in-a-row checks.'));
     const hrs = M.days.reduce((a, d) => a + d.hours, 0), sales = M.days.reduce((a, d) => a + (d.fc ? d.fc.total : 0), 0);
-    p.appendChild(h('div', { cls: 'tm-co-sum' }, fh(hrs) + ' scheduled · ' + M.people.size + ' people · peak ' + Math.max(...M.days.map(d => Math.max(...d.s))) +
+    p.appendChild(h('div', { cls: 'tm-co-sum' }, fh(hrs) + ' scheduled · ' + [...M.people.values()].filter(x => x.shifts.length).length + ' people · peak ' + Math.max(...M.days.map(d => Math.max(...d.s))) +
       (sales ? ' · forecast $' + Math.round(sales).toLocaleString() + ' · $' + Math.round(sales / Math.max(1, hrs)) + '/labor h' : '')));
     if (f) M.days.filter(d => d.fc && d.fc.special).forEach(d => p.appendChild(h('div', { cls: 'tm-co-note' }, d.md + ': ' + (d.fc.note || 'special day') + (d.fc.lift ? ' (' + (d.fc.lift > 0 ? '+' : '') + Math.round(d.fc.lift * 100) + '% vs a normal ' + DAYS[new Date(d.iso + 'T12:00:00').getDay()] + ')' : ''))));
     const lab = { err: 'Problems', warn: 'Warnings', info: 'Notes' };
@@ -1712,7 +1847,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
         const row = h('button', { type: 'button', cls: 'tm-co-item tm-co-' + sev }, it.msg);
         row.addEventListener('click', () => jump(it));
         p.appendChild(row);
-        if (it._fill) {
+        if (it._fill && !M.dayOnly) {
           const d = M.days[it._fill.di], cands = candidates(M, it._fill.di, it._fill.w.start, it._fill.w.end, cfg);
           const box = h('div', { cls: 'tm-co-cands' });
           if (!cands.length) box.appendChild(h('span', { cls: 'tm-ev-dim' }, 'Nobody free, available and under ' + cfg.otWeek + ' h'));
@@ -1783,7 +1918,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       html.classList.toggle('tm-day', on && !table && !!timeline);
       applyTheme();
       applyNav();
-      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); document.getElementById('tm-sq-coach')?.classList.remove('open'); renderCoach(null); closePop(); closeCtx(); return; }
+      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); document.getElementById('tm-sq-coach')?.classList.remove('open'); renderCoach(null, null); closePop(); closeCtx(); return; }
       ensureFont();
       setText(styleEl('tm-sq-base'), BASE_CSS + COACH_CSS);
       setText(styleEl('tm-sq-themecss'), THEME_CSS + SHIFT_CSS);
@@ -1793,7 +1928,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       setText(styleEl('tm-sq-days'), dayCss(table));
       lastTable = table;
       captureColors();
-      renderCoach(table);
+      renderCoach(table, timeline);
       buildBar(table);
       renderEvents(table, timeline);
       snapCols(table);
@@ -1818,7 +1953,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 120); };
   new MutationObserver(muts => {
     // ignore changes inside our own bar and panel
-    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop, #tm-sq-ctx, #tm-sq-toast, #tm-sq-coach, .tm-co-spark'))) return;
+    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop, #tm-sq-ctx, #tm-sq-toast, #tm-sq-coach, .tm-co-spark, .tm-co-dayspark'))) return;
     schedule();
   }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', schedule);
