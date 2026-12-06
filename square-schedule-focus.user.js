@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.7.0
+// @version      2.7.1
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -924,7 +924,9 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   const describe = x => { const r = x.to || x.rec; return VERB[x.kind] + ' ' + range(r.s, r.e) + ' ' + r.md; };
 
   // Week grid: a shift record is {who: row title, md: "11/30", s, e: minutes, job, notes}
-  const rowKey = tr => ((tr && tr.querySelector('.schedule-table__row__cell--header__title')) || {}).textContent?.trim() || '';
+  // A person with overlapping shifts gets extra rows (--without-header) under their titled row.
+  const ownerRow = tr => { while (tr && tr.classList.contains('schedule-table__row--without-header')) tr = tr.previousElementSibling; return tr; };
+  const rowKey = tr => ((ownerRow(tr) && ownerRow(tr).querySelector('.schedule-table__row__cell--header__title')) || {}).textContent?.trim() || '';
   const tdOf = el => el && el.closest && el.closest('.schedule-table td[data-test-weekday-column]');
   const mdOf = td => td.getAttribute('data-test-weekday-column');
   const spanOf = b => shiftSpans([b])[0];
@@ -932,17 +934,22 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const td = tdOf(btn), sp = spanOf(btn);
     return td && sp && { who: rowKey(td.closest('tr')), md: mdOf(td), s: sp[0], e: sp[1] };
   }
-  function cellOf(rec) {
+  // Every cell of rec's person on rec's day (their titled row plus its extra rows). Records saved
+  // by v2.7.0 from an extra row have no person (who ''): those search the whole day.
+  function cellsOf(rec) {
     const t = document.querySelector('.schedule-table table');
-    const tr = t && t.tBodies[0] && [...t.tBodies[0].rows].find(r => !r.classList.contains('schedule-table__row--open-shift') && rowKey(r) === rec.who);
-    const td = tr && tr.querySelector(`td[data-test-weekday-column="${rec.md}"]`);
-    if (!td) throw new Error(rec.md + " isn't on screen (open that week in Week view)");
-    return td;
+    const tds = t && t.tBodies[0] ? [...t.tBodies[0].rows].filter(r => !r.classList.contains('schedule-table__row--open-shift') && (!rec.who || rowKey(r) === rec.who))
+      .map(r => r.querySelector(`td[data-test-weekday-column="${rec.md}"]`)).filter(Boolean) : [];
+    if (!tds.length) throw new Error(rec.md + " isn't on screen (open that week in Week view)");
+    return tds;
   }
-  const matches = (rec, deleted) => [...cellOf(rec).querySelectorAll('.schedule-cell-button--existing')].filter(b =>
+  const cellOf = rec => cellsOf(rec)[0];
+  const matches = (rec, deleted) => cellsOf(rec).flatMap(td => [...td.querySelectorAll('.schedule-cell-button--existing')]).filter(b =>
     b.classList.contains('schedule-cell-button--deleted') === !!deleted && (sp => sp && sp[0] === rec.s && sp[1] === rec.e)(spanOf(b)));
   function findShift(rec, deleted) {
-    const b = matches(rec, deleted)[0];
+    const all = matches(rec, deleted);
+    if (!rec.who && all.length > 1) throw new Error('more than one ' + range(rec.s, rec.e) + ' shift on ' + rec.md + ', change it by hand');
+    const b = all[0];
     if (!b) throw new Error((deleted ? 'deleted shift ' : 'shift ') + range(rec.s, rec.e) + ' not found on ' + rec.md);
     return b;
   }
@@ -1040,7 +1047,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
 
   async function opCreate(rec) {
     if (rec.e > 1440) throw new Error('overnight shifts need the End Date, add this one by hand');
-    const b = cellOf(rec).querySelector('.schedule-cell-button--create:not([disabled])');
+    if (!rec.who) throw new Error("this entry doesn't know whose shift it was, add it by hand");
+    const b = cellsOf(rec).map(td => td.querySelector('.schedule-cell-button--create:not([disabled])')).find(Boolean);
     if (!b) throw new Error('no free slot on ' + rec.md + ' (past day, or the cell has no add button)');
     const dlg = await openSheet(b, 'Add shift');
     if (dlg.querySelectorAll('input[type=checkbox]:checked:not(.color-swatch)').length > 1) throw new Error('"Repeat shift" is preset in the sheet');
@@ -1081,14 +1089,14 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
 
   // One sheet-driving action at a time; on any failure close what we opened (Discard) and say why.
   let driving = false;
-  async function drive(label, fn) {
+  async function drive(label, fn, onFail) {
     if (driving) { toast('Still working on the last change…', true); return false; }
     if (openDialogs().length) { toast("Close Square's open sheet first", true); return false; }
     driving = true;
     try { await fn(); return true; }
     catch (err) {
       for (const d of openDialogs()) await discard(d);
-      toast(label + ' failed: ' + (err && err.message || err), true);
+      toast(label + ' failed: ' + (err && err.message || err), true, onFail);
       return false;
     } finally { driving = false; }
   }
@@ -1097,7 +1105,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const from = redo ? hist.redo : hist.undo, to = redo ? hist.undo : hist.redo, x = from[from.length - 1];
     if (!x) return toast(redo ? 'Nothing to redo' : 'Nothing to undo');
     if (!document.querySelector('.schedule-table')) return toast('Undo and redo work in Week view', true);
-    if (await drive(redo ? 'Redo' : 'Undo', () => OPS[x.kind][redo ? 'redo' : 'undo'](x))) {
+    const skip = ['Skip it', () => { if (from[from.length - 1] === x) { from.pop(); saveHist(); toast('Removed from history: ' + describe(x)); } }];
+    if (await drive(redo ? 'Redo' : 'Undo', () => OPS[x.kind][redo ? 'redo' : 'undo'](x), skip)) {
       from.pop(); to.push(x); saveHist();
       toast((redo ? 'Redone: ' : 'Undone: ') + describe(x), false, redo ? undoBtn : ['Redo', () => undoRedo(true)]);
     }
@@ -1160,8 +1169,11 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const rec = v => ({ who: m.who, md: m.md, job: v.job, s: v.s, e: v.e, notes: v.notes });
     let delBefore = 0;
     try { if (del) delBefore = matches(rec(m.before), true).length; } catch (err) { return; }
+    // Save can be clicked again after Square rejects the first try: only the last click records.
+    const seq = m.seq = (m.seq || 0) + 1;
     waitFor(() => !m.dlg.isConnected, 6000).then(async gone => {
-      if (!gone || driving) return;
+      if (!gone || driving || seq !== m.seq || m.done) return;
+      m.done = true;
       if (del) {
         const r = rec(m.before), pub = !!await waitFor(() => { try { return matches(r, true).length > delBefore; } catch (err) { return false; } }, 1500);
         pushHist({ kind: 'delete', rec: r, pub });

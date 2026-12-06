@@ -154,6 +154,29 @@ async () => { const LOG = []; try { return await (async (log) => {
   ok('only this day', JSON.parse(localStorage.getItem('sqFocusViewV2')).hidden.length === 6);
   ctxOn(th); pick('Show all days'); await sleep(300);
   ok('show all', JSON.parse(localStorage.getItem('sqFocusViewV2')).hidden.length === 0);
+  // 11. extra row (--without-header) of a person: a hand-made Add there, Save clicked twice
+  //     (first rejected), records once with the owner's name, and Ctrl+Z deletes it
+  const ownTr = td.closest('tr'), xTr = ownTr.cloneNode(true);
+  xTr.classList.add('schedule-table__row--without-header');
+  xTr.querySelectorAll('.schedule-table__row__cell--header__title, .schedule-cell-button--existing').forEach(x => x.remove());
+  ownTr.after(xTr);
+  const xTd = xTr.querySelector(`td[data-test-weekday-column="${md(td)}"]`);
+  const histLen = () => (JSON.parse(sessionStorage.getItem('sqFocusUndo')) || { undo: [] }).undo.length;
+  const h0 = histLen();
+  xTd.querySelector('.schedule-cell-button--create').click();
+  const ad = await until(() => document.querySelector('.dialog--modal')); await sleep(300);
+  const ti = ad.querySelectorAll('.field-input-time__hour-input'), ts = ad.querySelectorAll('select');
+  const setT = (i, m) => { const v = hm(m); ti[i].value = v.t; ts[i].value = v.p; ti[i].dispatchEvent(new Event('input', { bubbles: true })); };
+  setT(0, 220); setT(1, 200);
+  ad.querySelector('[data-test-modal-button=primary]').click(); await sleep(400);
+  ok('bad save keeps sheet', ad.isConnected);
+  setT(1, 900);
+  ad.querySelector('[data-test-modal-button=primary]').click(); await idle(); await sleep(300);
+  const last = (JSON.parse(sessionStorage.getItem('sqFocusUndo')) || { undo: [] }).undo.slice(-1)[0];
+  ok('double save records once, with owner', histLen() === h0 + 1 && last.rec.who && last.rec.who.length > 0, { n: histLen() - h0, hasWho: !!(last && last.rec.who) });
+  ok('extra-row shift added', count(xTd, 220, 900) === 1);
+  key('z'); await idle();
+  ok('undo deletes extra-row shift', count(xTd, 220, 900) === 0, toast());
   ok('no Save Changes ever', savedChanges === 0);
   return log;
 })(LOG); } catch (e) { LOG.push('THROW ' + e.message + ' @' + (e.stack||'').split(String.fromCharCode(10))[1]); return LOG; }
