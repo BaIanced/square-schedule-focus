@@ -43,12 +43,13 @@ async () => { const log = []; try {
   ok('day strip shows short', /Short 2/.test(document.querySelector('.tm-co-dayspark').textContent));
   ok('special-day note', /day test/.test(p.textContent));
   // The week as last seen in Week view: A worked Sun-Tue and Thu 9 h each (36 h); a cached 11/18 shift is replaced by the live day
-  const c = { '2026-11-15': { t: Date.now(), days: [9, 9, 9, 10, 9, 0, 0], people: { [fnv(nm(A))]: [[600, 1140, 540], [1440 + 600, 1440 + 1140, 540], [2880 + 600, 2880 + 1140, 540], [3 * 1440 + 480, 3 * 1440 + 1080, 600], [4 * 1440 + 360, 4 * 1440 + 900, 540]] } } };
+  const c = { '2026-11-15': { t: Date.now(), days: [9, 9, 9, 10, 9, 0, 0], people: { [fnv(nm(A))]: [[600, 1140, 540], [1440 + 600, 1440 + 1140, 540], [2880 + 600, 2880 + 1140, 540], [3 * 1440 + 480, 3 * 1440 + 1080, 600], [4 * 1440 + 360, 4 * 1440 + 900, 540]] } }, '2026-11-08': { t: Date.now() - 1000, days: [5, 6, 7, 7, 8, 9, 10], people: {} } };
   localStorage.setItem('sqFocusWeeks', JSON.stringify(c)); window.dispatchEvent(new StorageEvent('storage', { key: 'sqFocusWeeks' }));
   await sleep(500);
   items = [...p.querySelectorAll('.tm-co-item')].map(x => x.textContent);
   ok('overtime with the cached week', has(new RegExp('^' + esc(nm(A)) + ': 50 h \\(over 40\\)')), items.filter(t => / h \(/.test(t)).map(t => t.replace(/^[^:]*:/, 'X:')));
   ok('rest to the next day from cache', has(new RegExp('^' + esc(nm(A)) + ': 9 h rest 11/18 → 11/19')));
+  ok('same day last week', /Same day last week: 7 h · \+13 h/.test(p.textContent));
   const dur = A.querySelector('.timeline-table__column--left__content--schedule__summary__duration');
   ok('day hours colored', dur && dur.getAttribute('data-tm-co') === 'err' && /50 h in the week/.test(dur.title));
   // Jump from the panel flashes the shift

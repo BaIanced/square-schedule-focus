@@ -43,6 +43,7 @@ Settings are saved in your browser (localStorage), per computer.
 - **Badges**: a dot on each shift with an issue (red problem, amber warning, blue note; hover for the reason), and each person's hours turn amber or red near or over overtime. Click an issue in the panel to jump to the shift.
 - **Coverage sparklines**: under each date, people on the floor by 15 minutes, with the needed headcount as a dashed line and short windows in red. Shifts past midnight count on the next morning. The need comes from your forecast pack if one is loaded, else from the Events board's staffing blocks.
 - **Gap filler**: under each "short" issue, up to three people who are free, available (or availability unknown, marked "?"), not on time off, stay under overtime and keep their rest. Their button adds the shift through Square's own Add-shift sheet, the same as the right-click menu (Ctrl+Z undoes it).
+- **Week over week**: total and per-day scheduled hours vs the week before, as you last saw it in this browser (Square's page doesn't hold the other week, and the script makes no extra requests to Square). Open the week before once to fill it in. In Day view: the same day last week. Compare weeks with the same team/job filter.
 - **Day view**: a coverage sparkline above the timeline (hours, peak, short windows, problem count; click it for the panel), the same dots on shifts, and the same checks for that day. Overtime, rest and days in a row there use the week as you last saw it in Week view. The gap filler is Week view only.
 - **Publish heads-up**: clicking Publish with open problems shows a toast with a link to the panel. Publishing itself is never blocked or changed.
 
@@ -62,7 +63,7 @@ An optional JSON file with expected sales by hour, which you make yourself from 
 - `dates` (optional): special dates (`YYYY-MM-DD`). `sales` replaces the weekday curve for that date (a bad list falls back to the weekday curve), `note` is shown in the panel, `lift` is the change vs a normal same weekday (0.35 = +35%).
 - `splh` (optional): sales per labor hour. The panel's own setting overrides it. Without either, the forecast only shows totals.
 
-**Privacy**: the file is read in the browser and kept in this browser's localStorage (`sqFocusForecast`). It is never uploaded, and the script contains no sales data. **Remove** deletes it. The Coach also keeps the last 16 weeks it has seen (hours per day, and each person's shift times under a hash of their name, no names) in localStorage (`sqFocusWeeks`) for the overtime-workweek and cross-week checks.
+**Privacy**: the file is read in the browser and kept in this browser's localStorage (`sqFocusForecast`). It is never uploaded, and the script contains no sales data. **Remove** deletes it. The Coach also keeps the last 16 weeks it has seen (hours per day, and each person's shift times under a hash of their name, no names) in localStorage (`sqFocusWeeks`) for week-over-week and the overtime-workweek and cross-week checks.
 
 The only network request the script makes is a read of the board's public `events.json` (`BOARD_URL` at the top of the script), at most once an hour, cached in localStorage. Nothing from Square leaves the browser: coverage is counted in the page. The script declares `@connect baianced.github.io` for this, so Tampermonkey may ask you to confirm the update.
 

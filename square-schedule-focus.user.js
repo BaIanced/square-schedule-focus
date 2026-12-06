@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      3.0.0-exp.4
+// @version      3.0.0-exp.5
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -272,6 +272,11 @@ html.tm-sq-on .tm-co-gap { fill:#ef4444; opacity:.28; }
 #tm-sq-coach .tm-co-x { font-size:18px; padding:0 6px; color:#9aa1ab; }
 #tm-sq-coach .tm-co-sum { color:#c9ced6; margin-bottom:4px; }
 #tm-sq-coach .tm-co-note { color:#f5b942; }
+#tm-sq-coach .tm-co-wowline { color:#c9ced6; }
+#tm-sq-coach .tm-co-wow { display:grid; grid-template-columns:auto repeat(8, 1fr); gap:1px 4px; font-size:11px; text-align:right; color:#c9ced6; margin:2px 0 4px; }
+#tm-sq-coach .tm-co-wow span:nth-child(9n+1) { text-align:left; color:#9aa1ab; }
+#tm-sq-coach .tm-co-wow .tm-co-wowh { color:#9aa1ab; font-weight:700; }
+#tm-sq-coach .tm-co-wow .tm-co-up { color:#f5b942; } #tm-sq-coach .tm-co-wow .tm-co-down { color:#93c5fd; }
 #tm-sq-coach .tm-co-sub { font-weight:700; font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin:8px 0 2px; }
 #tm-sq-coach .tm-co-sub.tm-co-err { color:#f87171; } #tm-sq-coach .tm-co-sub.tm-co-warn { color:#f5b942; } #tm-sq-coach .tm-co-sub.tm-co-info { color:#93c5fd; }
 #tm-sq-coach .tm-co-item { display:block; padding:4px 7px; border-radius:6px; border-left:3px solid #3a3f47; }
@@ -1821,11 +1826,27 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     refreshCoach();
     buildBarSafe();
   }
+  // Week over week, from the previous week as last seen here (Square's own data for it isn't on the page)
+  const delta = x => (Math.abs(x) < 0.05 ? '±0' : (x > 0 ? '+' : '−') + fh(Math.abs(x)));
+  function wowRows(M, hrs) {
+    const pw = M.prev, seen = pw && pw.t ? ' (seen ' + new Date(pw.t).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }) + ')' : '';
+    if (!pw || !Array.isArray(pw.days) || pw.days.length !== 7) return M.dayOnly ? [] : [h('div', { cls: 'tm-ev-dim' }, 'Week over week: open the week before once to compare.')];
+    if (M.dayOnly) { const was = +pw.days[M.di] || 0; return [h('div', { cls: 'tm-co-wowline' }, 'Same day last week: ' + fh(was) + ' · ' + delta(hrs - was) + seen)]; }
+    const last = pw.days.reduce((a, b) => a + (+b || 0), 0);
+    const grid = h('div', { cls: 'tm-co-wow', title: 'Scheduled hours by day vs the week before' + seen + '. Unpublished shifts count, deletions do not.' });
+    const cell = (t, cls) => grid.appendChild(h('span', cls ? { cls } : null, t));
+    cell(''); M.isos.forEach(iso => cell(DAYS[new Date(iso + 'T12:00:00').getDay()], 'tm-co-wowh')); cell('Week', 'tm-co-wowh');
+    cell('This'); M.days.forEach(d => cell(String(Math.round(d.hours * 10) / 10))); cell(String(Math.round(hrs * 10) / 10));
+    cell('Last'); pw.days.forEach(v => cell(String(Math.round((+v || 0) * 10) / 10))); cell(String(Math.round(last * 10) / 10));
+    cell('±');
+    M.days.map(d => d.hours).concat(hrs).forEach((v, i) => { const x = v - (i < 7 ? +pw.days[i] || 0 : last); cell(Math.abs(x) < 0.05 ? '·' : (x > 0 ? '+' : '−') + Math.round(Math.abs(x) * 10) / 10, x > 0.05 ? 'tm-co-up' : x < -0.05 ? 'tm-co-down' : ''); });
+    return [h('div', { cls: 'tm-co-wowline' }, 'vs last week: ' + fh(last) + ' → ' + fh(hrs) + ' · ' + delta(hrs - last) + seen), grid];
+  }
   function refreshCoach() {
     const p = document.getElementById('tm-sq-coach');
     if (!p || !p.classList.contains('open')) return;
     const { issues, M } = coach, cfg = coCfg(), f = forecast();
-    const sig = JSON.stringify([issues.map(i => i.sev + i.msg), cfg, fcVer, M && [...M.people.values()].map(p => p.hours)]);
+    const sig = JSON.stringify([issues.map(i => i.sev + i.msg), cfg, fcVer, M && [...M.people.values()].map(p => p.hours), M && M.prev && M.prev.days]);
     if (p.dataset.sig === sig) return;
     p.dataset.sig = sig;
     p.textContent = '';
@@ -1837,6 +1858,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const hrs = M.days.reduce((a, d) => a + d.hours, 0), sales = M.days.reduce((a, d) => a + (d.fc ? d.fc.total : 0), 0);
     p.appendChild(h('div', { cls: 'tm-co-sum' }, fh(hrs) + ' scheduled · ' + [...M.people.values()].filter(x => x.shifts.length).length + ' people · peak ' + Math.max(...M.days.map(d => Math.max(...d.s))) +
       (sales ? ' · forecast $' + Math.round(sales).toLocaleString() + ' · $' + Math.round(sales / Math.max(1, hrs)) + '/labor h' : '')));
+    wowRows(M, hrs).forEach(el => p.appendChild(el));
     if (f) M.days.filter(d => d.fc && d.fc.special).forEach(d => p.appendChild(h('div', { cls: 'tm-co-note' }, d.md + ': ' + (d.fc.note || 'special day') + (d.fc.lift ? ' (' + (d.fc.lift > 0 ? '+' : '') + Math.round(d.fc.lift * 100) + '% vs a normal ' + DAYS[new Date(d.iso + 'T12:00:00').getDay()] + ')' : ''))));
     const lab = { err: 'Problems', warn: 'Warnings', info: 'Notes' };
     ['err', 'warn', 'info'].forEach(sev => {

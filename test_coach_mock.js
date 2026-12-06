@@ -104,6 +104,7 @@ async () => { const log = []; try {
   const ows = p.querySelector('.tm-co-ow select'); ows.value = '3'; ows.dispatchEvent(new Event('change'));
   it2 = await reload();
   ok('workweek Wed: no overtime without last week', !h2(/over 40|near 40/), it2.filter(t => / h \(/.test(t)));
+  ok('week over week: hint without last week', /open the week before once/.test(p.textContent));
   ok('cache written for this week (hashed names)', (c => !!c['2026-11-15'] && !JSON.stringify(c).includes(nm(A)))(JSON.parse(localStorage.getItem('sqFocusWeeks') || '{}')));
   // ... until last week is known: Thu + Fri 9 h each -> 45 h in the workweek from Wed 11/11; E closed 2 am last Sat -> 8 h rest
   const wc = JSON.parse(localStorage.getItem('sqFocusWeeks') || '{}');
@@ -111,6 +112,8 @@ async () => { const log = []; try {
   localStorage.setItem('sqFocusWeeks', JSON.stringify(wc)); window.dispatchEvent(new StorageEvent('storage', { key: 'sqFocusWeeks' }));
   it2 = await reload();
   ok('workweek Wed: overtime with last week', h2(/: 45 h \(over 40\) in workweek from Wed 11\/11/), it2.filter(t => / h \(/.test(t)));
+  const wow = p.querySelector('.tm-co-wow'), tot = +/^([\d.]+) h scheduled/.exec(p.querySelector('.tm-co-sum').textContent)[1];
+  ok('week over week vs last-seen week', !!wow && wow.children.length === 36 && p.textContent.includes('vs last week: 46 h → ' + tot + ' h · +' + (Math.round((tot - 46) * 10) / 10) + ' h'), [tot, (p.querySelector('.tm-co-wowline') || {}).textContent]);
   ok('rest across weeks', h2(new RegExp('^' + esc(nm(E)) + ': 8 h rest 11/14 → 11/15')));
   ows.value = '-1'; ows.dispatchEvent(new Event('change'));
   it2 = await reload();
