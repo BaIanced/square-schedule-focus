@@ -63,5 +63,57 @@ async () => { const log = []; try {
   // Rules change: raise overtime to 50 -> no overtime issue
   const inp = p.querySelector('details input[type=number]'); inp.value = '50'; inp.dispatchEvent(new Event('change')); await sleep(400);
   ok('threshold change', ![...p.querySelectorAll('.tm-co-item')].some(x => /over 50|over 40/.test(x.textContent)));
-  localStorage.removeItem('sqFocusForecast');
+  // ---- v3.0.0-exp.2 fixes ----
+  const nm = r => r.querySelector('.schedule-table__row__cell--header__title').textContent.trim();
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fnv = t => { let x = 0x811c9dc5; for (let i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 16777619); } return 'p' + (x >>> 0).toString(36); };
+  const reload = async () => { await sleep(400); return [...p.querySelectorAll('.tm-co-item')].map(x => x.textContent); };
+  const setNum = async (i, v) => { const el = p.querySelectorAll('details input[type=number]')[i]; el.value = String(v); el.dispatchEvent(new Event('change')); await sleep(400); };
+  const loadFc = async obj => { const f2 = p.querySelector('input[type=file]'), d2 = new DataTransfer(); d2.items.add(new File([JSON.stringify(obj)], 'f.json', { type: 'application/json' })); f2.files = d2.files; f2.dispatchEvent(new Event('change')); await sleep(500); };
+  const [, , , , , F, G, K] = rows;
+  [F, G, K].forEach(clear);
+  // Nested shifts: two short shifts inside a long one are overlaps (the old pairwise check called the 2nd a split)
+  add(F, 1, 480, 1200); add(F, 1, 540, 600); add(F, 1, 900, 960);
+  // Overnight shift: 9 pm - 2 am on 11/17 covers 11/18 from midnight
+  add(G, 2, 1260, 1560);
+  // DST night: 12:30 am MDT - 5:30 am MST is 6 real hours (5 on the wall clock)
+  tds(K)[2].appendChild(H('<button class="schedule-cell-button schedule-cell-button--existing" data-test-schedule-cell-button-title="Oven"><time datetime="2026-11-17T00:30:00-06:00">a</time><time datetime="2026-11-17T05:30:00-07:00">b</time></button>'));
+  await setNum(0, 40);
+  // A bad pack is refused and the loaded one stays
+  await loadFc({ v: 1, weekday: { sun: new Array(24).fill('x') } });
+  ok('bad forecast refused', /Forecast not loaded: weekday\.sun/.test((document.getElementById('tm-sq-toast') || {}).textContent || ''));
+  ok('old forecast kept', /made 2026-12-05/.test(p.textContent));
+  const night = new Array(24).fill(0); night[0] = 100; night[1] = 100;
+  const one = new Array(24).fill(0); one[0] = 100;
+  const wk2 = JSON.parse(JSON.stringify(wk)); wk2.fri[3] = 100;
+  await loadFc({ v: 1, made: '2026-12-06', splh: 100, weekday: wk2, dates: { '2026-11-21': { sales: sat, note: 'test day', lift: 0.25 }, '2026-11-18': { sales: night }, '2026-11-19': { sales: one }, '2026-11-20': { sales: new Array(23).fill(5), note: 'bad sales' } } });
+  let it2 = await reload();
+  const h2 = (re, n = 1) => it2.filter(t => re.test(t)).length >= n;
+  ok('overnight shift covers next morning', !h2(/^11\/18: short/) && h2(/^11\/19: short 1 · 12–1a/), it2.filter(t => /short/.test(t)));
+  ok('bad date sales fall back to weekday', h2(/^11\/20: short 1 · 3–4a/));
+  ok('nested shifts = 2 overlaps, no split', h2(new RegExp('^' + esc(nm(F)) + ' .*overlapping'), 2) && !h2(new RegExp('^' + esc(nm(F)) + ' .*split')));
+  const kd = K.querySelector('.schedule-table__row__cell--header__summary__duration');
+  ok('DST night counts real hours', !kd || /^6 h incl/.test(kd.title), kd && kd.title);
+  // Header lookup: a date in another header's text must not steal its sparkline
+  const ths = [...document.querySelectorAll('.schedule-table thead th.schedule-table__date-header')];
+  document.querySelectorAll('.tm-co-spark').forEach(x => x.remove());
+  ths[0].appendChild(H('<span class="tm-test-x">11/17</span>')); await sleep(400);
+  ok('one sparkline per header', ths.every(t => t.querySelectorAll(':scope > .tm-co-spark').length === 1), ths.map(t => t.querySelectorAll(':scope > .tm-co-spark').length));
+  ths[0].querySelector('.tm-test-x').remove();
+  // Overtime workweek from Wednesday: A's 50 h splits into 27 h + 23 h, so no overtime ...
+  const ows = p.querySelector('.tm-co-ow select'); ows.value = '3'; ows.dispatchEvent(new Event('change'));
+  it2 = await reload();
+  ok('workweek Wed: no overtime without last week', !h2(/over 40|near 40/), it2.filter(t => / h \(/.test(t)));
+  ok('cache written for this week (hashed names)', (c => !!c['2026-11-15'] && !JSON.stringify(c).includes(nm(A)))(JSON.parse(localStorage.getItem('sqFocusWeeks') || '{}')));
+  // ... until last week is known: Thu + Fri 9 h each -> 45 h in the workweek from Wed 11/11; E closed 2 am last Sat -> 8 h rest
+  const wc = JSON.parse(localStorage.getItem('sqFocusWeeks') || '{}');
+  wc['2026-11-08'] = { t: Date.now() - 1000, days: [0, 0, 0, 0, 18, 18, 10], people: { [fnv(nm(A))]: [[4 * 1440 + 600, 4 * 1440 + 1140, 540], [5 * 1440 + 600, 5 * 1440 + 1140, 540]], [fnv(nm(E))]: [[6 * 1440 + 960, 6 * 1440 + 1560, 600]] } };
+  localStorage.setItem('sqFocusWeeks', JSON.stringify(wc)); window.dispatchEvent(new StorageEvent('storage', { key: 'sqFocusWeeks' }));
+  it2 = await reload();
+  ok('workweek Wed: overtime with last week', h2(/: 45 h \(over 40\) in workweek from Wed 11\/11/), it2.filter(t => / h \(/.test(t)));
+  ok('rest across weeks', h2(new RegExp('^' + esc(nm(E)) + ': 8 h rest 11/14 → 11/15')));
+  ows.value = '-1'; ows.dispatchEvent(new Event('change'));
+  it2 = await reload();
+  ok('workweek = schedule week again', h2(/: 50 h \(over 40\)$/));
+  localStorage.removeItem('sqFocusForecast'); localStorage.removeItem('sqFocusWeeks');
 } catch (e) { log.push('ERROR ' + e.message + ' ' + e.stack.split('\n')[1]); } return log; }

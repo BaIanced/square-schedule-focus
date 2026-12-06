@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      3.0.0-exp.1
+// @version      3.0.0-exp.2
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -269,6 +269,9 @@ html.tm-sq-on .tm-co-gap { fill:#ef4444; opacity:.28; }
 #tm-sq-coach details { margin-top:10px; border-top:1px solid #3a3f47; padding-top:8px; display:flex; flex-direction:column; gap:5px; }
 #tm-sq-coach summary { cursor:pointer; color:#9aa1ab; font-weight:700; }
 #tm-sq-coach label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:3px 0; }
+#tm-sq-coach .tm-co-ow { display:flex; gap:4px; }
+#tm-sq-coach .tm-co-ow input[type=number] { width:44px; }
+#tm-sq-coach select { background:#2b2f36; color:#e6e6e6; border:1px solid #3a3f47; border-radius:5px; padding:3px 5px; font:inherit; }
 #tm-sq-coach input[type=number] { width:64px; background:#2b2f36; color:#e6e6e6; border:1px solid #3a3f47; border-radius:5px; padding:3px 5px; font:inherit; }
 html:not(.tm-sq-on) #tm-sq-coach { display:none !important; }
 `;
@@ -492,7 +495,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   function headerDays(table) {
     return [...table.querySelectorAll('thead th.schedule-table__date-header')].map((th, i) => {
       const m = th.textContent.trim().match(/^(\w{3})\w*\s+(\d{1,2}\/\d{1,2})/);
-      return m ? { idx: i + 2, day: m[1], date: m[2] } : null;
+      return m ? { idx: i + 2, day: m[1], date: m[2], th } : null;
     }).filter(Boolean);
   }
 
@@ -1283,7 +1286,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       add('Paste shift' + (clip ? ' ' + range(clip.s, clip.e) : ''), () => pasteInto(td, clip, 'Paste'), { dis: !clip || !create, title: clip ? (create ? clip.job : 'No add button here (past day?)') : 'Copy a shift first' });
       add('Add shift here…', () => create.click(), { dis: !create });
     } else if (th) {
-      const col = (headerDays(th.closest('.schedule-table')) || []).find(c => th.textContent.includes(c.date));
+      const col = (headerDays(th.closest('.schedule-table')) || []).find(c => c.th === th);
       const strip = th.querySelector('.tm-ev');
       if (col) {
         add('Hide ' + col.day, () => { S.hidden = S.hidden.concat(col.day); save(); apply(); });
@@ -1344,19 +1347,62 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   // ---- Coach: schedule checks, hours, coverage sparklines, gap filler, forecast ---------------
   // Reads the Week grid only. The one write is the gap filler's Add button: a user click that goes
   // through the same sheet driver (and undo history) as the right-click menu. Nothing leaves the browser.
-  const FC_KEY = 'sqFocusForecast';
-  const CO_DEF = { otWeek: 40, otWarn: 36, maxShift: 10, minShift: 3, minRest: 10, maxStreak: 6, spark: true, splh: 0 };
+  const FC_KEY = 'sqFocusForecast', WK_KEY = 'sqFocusWeeks', WK_MAX = 16, WEEK = 7 * 1440;
+  // otStart: -1 = overtime week = the schedule's week, else 0..6 (Sun..Sat) + otHour, like Square's workweek setting
+  const CO_DEF = { otWeek: 40, otWarn: 36, maxShift: 10, minShift: 3, minRest: 10, maxStreak: 6, spark: true, splh: 0, otStart: -1, otHour: 0 };
   const CO_FIELDS = [['otWeek', 'Weekly overtime after (h)'], ['otWarn', 'Warn from (h)'], ['maxShift', 'Long shift over (h)'], ['minShift', 'Short shift under (h)'],
     ['minRest', 'Rest between shifts (h)'], ['maxStreak', 'Max days in a row'], ['splh', 'Sales per labor hour (forecast)']];
   const coCfg = () => Object.assign({}, CO_DEF, S.coach || {});
   const SL = 15, NS = 96;
   const fh = x => (Math.round(x * 10) / 10) + ' h';
-  let fcCache = null;
+  const isoAdd = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoOf(d); };
+  const mdOfIso = iso => +iso.slice(5, 7) + '/' + +iso.slice(8, 10);
+  const sameMD = (a, b) => a.split('/').map(Number).join('/') === b.split('/').map(Number).join('/');
+  // Checks a forecast pack and keeps only the parts it can use; throws when nothing usable is left.
+  function cleanForecast(j) {
+    const hrs = a => Array.isArray(a) && a.length === 24 && a.every(v => typeof v === 'number' && isFinite(v) && v >= 0);
+    if (!j || typeof j !== 'object' || !j.weekday || typeof j.weekday !== 'object') throw new Error('not a forecast file (needs weekday.{sun..sat}: 24 hourly numbers)');
+    const out = { v: j.v, made: typeof j.made === 'string' ? j.made.slice(0, 40) : '', splh: +j.splh > 0 ? +j.splh : 0, weekday: {}, dates: {} };
+    WDAY.forEach(k => { if (hrs(j.weekday[k])) out.weekday[k] = j.weekday[k]; });
+    const bad = WDAY.filter(k => j.weekday[k] !== undefined && !out.weekday[k]);
+    if (bad.length || !Object.keys(out.weekday).length) throw new Error('weekday.' + (bad[0] || 'sun') + ' must be 24 numbers, 0 or more');
+    Object.keys(j.dates && typeof j.dates === 'object' ? j.dates : {}).forEach(iso => {
+      const d = j.dates[iso], x = {};
+      if (!/^\d{4}-\d\d-\d\d$/.test(iso) || !d || typeof d !== 'object') return;
+      if (hrs(d.sales)) x.sales = d.sales;
+      if (typeof d.note === 'string' && d.note) x.note = d.note.slice(0, 200);
+      if (typeof d.lift === 'number' && isFinite(d.lift)) x.lift = d.lift;
+      if (Object.keys(x).length) out.dates[iso] = x;
+    });
+    return out;
+  }
+  let fcCache = null, fcVer = 0;
   function forecast() {
-    if (fcCache === null) { try { fcCache = JSON.parse(localStorage.getItem(FC_KEY)) || false; } catch (e) { fcCache = false; } }
+    if (fcCache === null) { try { fcCache = cleanForecast(JSON.parse(localStorage.getItem(FC_KEY))); } catch (e) { fcCache = false; } fcVer++; }
     return fcCache || null;
   }
-  window.addEventListener('storage', e => { if (e.key === FC_KEY) { fcCache = null; schedule(); } });
+  // Last-seen weeks (keyed by the week's first date): hours per day, and each person's shifts under a
+  // hash of their row title (no names stored). Used for week-over-week, and for overtime, rest and
+  // days-in-a-row checks that cross into the next or previous week. Stays in this browser.
+  const hashKey = s => { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return 'p' + (x >>> 0).toString(36); };
+  let wkMem = null, wkSig = '';
+  const wkGet = () => { if (!wkMem) { try { wkMem = JSON.parse(localStorage.getItem(WK_KEY)) || {}; } catch (e) { wkMem = {}; } } return wkMem; };
+  function rememberWeek(M) {
+    const people = {};
+    M.people.forEach(p => { if (p.shifts.length) people[hashKey(p.who)] = p.shifts.map(x => [x.s, x.e, x.e - x.s + x.dst]); });
+    const rec = { days: M.days.map(d => Math.round(d.hours * 100) / 100), people };
+    const sig = M.iso0 + JSON.stringify(rec);
+    if (sig === wkSig) return;
+    wkSig = sig;
+    const all = wkGet();
+    all[M.iso0] = Object.assign(rec, { t: Date.now() });
+    Object.keys(all).sort((a, b) => all[b].t - all[a].t).slice(WK_MAX).forEach(k => delete all[k]);
+    try { localStorage.setItem(WK_KEY, JSON.stringify(all)); } catch (e) {}
+  }
+  window.addEventListener('storage', e => {
+    if (e.key === FC_KEY) { fcCache = null; schedule(); }
+    if (e.key === WK_KEY) { wkMem = null; wkSig = ''; schedule(); }
+  });
   // Square's availability text: "Available All day", "Not available", "Available 12:20 – 9 pm",
   // "Available 10 am – 2 pm", "Available 11 – 12 am" (start takes the end's am/pm; an end of 12 am is midnight).
   function parseAvail(txt) {
@@ -1371,13 +1417,25 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     if (e <= s) e += 1440;
     return { s, e };
   }
+  // A shift's times from its <time datetime> pair: s = wall-clock minutes on its start date, e = s + wall
+  // length (past 1440 when it crosses midnight), dur = real minutes (differs from e - s only on a DST night).
+  function shiftTimes(b) {
+    const t = [...b.querySelectorAll('time[datetime]')].map(x => x.getAttribute('datetime')).filter(v => /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v));
+    if (t.length < 2) return null;
+    const s = toMin(t[0].slice(11, 16)), days = Math.round((Date.parse(t[1].slice(0, 10)) - Date.parse(t[0].slice(0, 10))) / 864e5) || 0;
+    let e = toMin(t[1].slice(11, 16)) + 1440 * Math.max(0, days);
+    if (e <= s) e += 1440;
+    const real = (Date.parse(t[1]) - Date.parse(t[0])) / 60000;
+    return { s, e, dur: real > 0 && Math.abs(real - (e - s)) <= 60 ? real : e - s, date: t[0].slice(0, 10) };
+  }
+  // Minutes from the week's first midnight (wall clock). Shifts from the cached weeks around it sit at -WEEK / +WEEK.
   function weekModel(table) {
     const t = table && table.querySelector('table');
     if (!t || !t.tBodies[0]) return null;
-    const mds = headerDays(table).map(c => c.date);
+    const hd = headerDays(table), mds = hd.map(c => c.date);
     if (!mds.length) return null;
     const people = new Map(), open = [];
-    let staged = 0, deleted = 0;
+    let staged = 0, deleted = 0, iso0 = null;
     [...t.tBodies[0].rows].forEach(tr => {
       const isOpen = tr.classList.contains('schedule-table__row--open-shift'), who = rowKey(tr);
       if (!isOpen && !who) return;
@@ -1394,19 +1452,50 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
           if (!/--existing\b/.test(c)) return;
           if (/--deleted\b/.test(c)) { deleted++; return; }
           if (/--staged\b/.test(c)) staged++;
-          const sp = spanOf(b);
-          if (!sp) return;
-          const x = { b, td, di, md, s: di * 1440 + sp[0], e: di * 1440 + sp[1], job: b.getAttribute('data-test-schedule-cell-button-title') || '', past: /--in-past\b/.test(c) || b.disabled };
+          const st = shiftTimes(b);
+          if (!st) return;
+          if (!iso0) iso0 = isoAdd(st.date, -di);
+          const x = { b, td, di, md, s: di * 1440 + st.s, e: di * 1440 + st.e, dst: st.dur - (st.e - st.s), job: b.getAttribute('data-test-schedule-cell-button-title') || '', past: /--in-past\b/.test(c) || b.disabled };
           (p ? p.shifts : open).push(x);
         });
       });
     });
-    people.forEach(p => { p.shifts.sort((a, b) => a.s - b.s); p.hours = p.shifts.reduce((a, x) => a + (x.e - x.s) / 60, 0); });
-    return { mds, isos: mds.map(isoFromMD), people, open, staged, deleted };
+    // Dates with the year: from a shift's own datetime when there is one (so a week across New Year stays one week)
+    if (!iso0 || !sameMD(mdOfIso(iso0), mds[0])) iso0 = isoFromMD(mds[0]);
+    let isos = mds.map((_, i) => isoAdd(iso0, i));
+    if (!isos.every((iso, i) => sameMD(mdOfIso(iso), mds[i]))) isos = mds.map(isoFromMD);
+    const cache = wkGet(), prev = cache[isoAdd(iso0, -7)], next = cache[isoAdd(iso0, 7)];
+    const ghosts = (wk, off, k) => ((wk && wk.people && wk.people[k]) || []).map(([s, e, dur]) => {
+      const di = Math.floor(s / 1440) + off / 1440;
+      return { s: s + off, e: e + off, dst: dur - (e - s), di, md: mdOfIso(isoAdd(iso0, di)), ghost: true };
+    });
+    people.forEach(p => {
+      p.shifts.sort((a, b) => a.s - b.s);
+      p.hours = p.shifts.reduce((a, x) => a + (x.e - x.s + x.dst) / 60, 0);
+      const k = hashKey(p.who);
+      p.prev = ghosts(prev, -WEEK, k); p.next = ghosts(next, WEEK, k);
+      p.all = p.prev.concat(p.shifts, p.next).sort((a, b) => a.s - b.s);
+    });
+    return { mds, isos, iso0, ths: hd.map(c => c.th), people, open, staged, deleted, prev, next };
   }
-  function slotsOf(spans) {
-    const s = new Array(NS).fill(0);
-    spans.forEach(([a, e]) => { for (let i = Math.max(0, Math.floor(a / SL)); i * SL < Math.min(e, 1440); i++) s[i]++; });
+  // Overtime weeks that overlap the shown week: one when the workweek starts with the schedule's week,
+  // else the one ending and the one starting inside it (each needs the cached week on that side).
+  function otWindows(M, cfg) {
+    const k = cfg.otStart >= 0 && cfg.otStart <= 6 ? (Math.round(cfg.otStart) - new Date(M.iso0 + 'T12:00:00').getDay() + 7) % 7 : -1;
+    const b = k < 0 ? 0 : k * 1440 + Math.min(23, Math.max(0, Math.round(cfg.otHour) || 0)) * 60;
+    return b ? [{ a: b - WEEK, z: b, full: !!M.prev }, { a: b, z: b + WEEK, full: !!M.next }] : [{ a: 0, z: WEEK, full: true }];
+  }
+  const inWin = (p, w) => p.all.reduce((t, x) => t + Math.max(0, Math.min(x.e, w.z) - Math.max(x.s, w.a)) + (x.s >= w.a && x.s < w.z ? x.dst : 0), 0) / 60;
+  function otOf(M, p, cfg) {
+    const ws = otWindows(M, cfg).map(w => Object.assign({ hrs: inWin(p, w) }, w));
+    return { ws, top: ws.reduce((a, w) => (w.hrs > a.hrs ? w : a)), split: ws.length > 1 };
+  }
+  const wkLabel = (M, w) => { const di = Math.floor(w.a / 1440), m = w.a - di * 1440; return DAYS[new Date(isoAdd(M.iso0, di) + 'T12:00:00').getDay()] + ' ' + mdOfIso(isoAdd(M.iso0, di)) + (m ? ' ' + clock(m, true) : ''); };
+  // Headcount per 15 min across the week (index 0 = the week's first midnight); shifts past midnight
+  // count on the next day, and last week's overnight shifts (cached) count on the first morning.
+  function weekSlots(M) {
+    const s = new Array(7 * NS).fill(0);
+    M.people.forEach(p => p.all.forEach(x => { for (let i = Math.max(0, Math.floor(x.s / SL)); i < 7 * NS && i * SL < x.e; i++) s[i]++; }));
     return s;
   }
   // Needed headcount per 15 min: the private forecast first (sales by hour / sales per labor hour), else the event board.
@@ -1419,18 +1508,18 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const splh = +coCfg().splh || +f.splh || 0;
     return { sales, total: sales.reduce((a, b) => a + (+b || 0), 0), note: d && d.note, lift: d && d.lift, special: !!d, splh };
   }
-  function needSlots(iso, spans) {
-    const fc = fcDay(iso);
+  // Needed headcount per 15 min over the day and the night after it (2 x 96 slots): the private
+  // forecast first (sales by hour / sales per labor hour), else the event board's staffing blocks.
+  function needSlots(iso) {
+    const fc = fcDay(iso), n = new Array(2 * NS).fill(0);
     if (fc && fc.splh) {
-      const n = new Array(NS).fill(0);
       fc.sales.forEach((v, hr) => { const k = v > 0 ? Math.max(1, Math.ceil(v / fc.splh)) : 0; for (let i = 0; i < 4; i++) n[hr * 4 + i] = k; });
       return { n, src: 'forecast' };
     }
     const data = S.events ? loadBoard() : null;
-    const info = data && dayInfo(data, iso, spans);
+    const info = data && dayInfo(data, iso, []);
     if (!info || !info.need || !info.need.blocks.length) return null;
-    const n = new Array(NS).fill(0);
-    info.need.blocks.forEach(b => { const a = toMin(b.start); let e = toMin(b.end); if (e <= a) e += 1440; for (let i = Math.floor(a / SL); i * SL < Math.min(e, 1440); i++) n[i] += b.n; });
+    info.need.blocks.forEach(b => { const a = toMin(b.start); let e = toMin(b.end); if (e <= a) e += 1440; for (let i = Math.floor(a / SL); i < 2 * NS && i * SL < e; i++) n[i] += b.n; });
     return { n, src: info.need.normal ? 'board (normal day)' : 'board' };
   }
   function shortWins(n, s) {
@@ -1445,7 +1534,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   }
   // Who could cover start..end on day di: free that day around it, available, not on time off, stays under overtime, keeps rest.
   function candidates(M, di, start, end, cfg) {
-    const len = Math.max(end - start, cfg.minShift * 60), s = start, e = Math.min(1440, start + len), out = [];
+    const len = Math.max(end - start, cfg.minShift * 60), s = start, e = Math.min(1440, start + len), out = [], rest = cfg.minRest * 60;
+    const S0 = di * 1440 + s, E0 = di * 1440 + e;
     M.people.forEach(p => {
       const create = (p.tds[di] || []).map(td => td.querySelector('.schedule-cell-button--create:not([disabled])')).find(Boolean);
       if (!create || p.off.has(di)) return;
@@ -1453,10 +1543,9 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       if (a && a.none) return;
       const fits = !a ? null : a.all || (s >= a.s && e <= a.e);
       if (fits === false) return;
-      const S0 = di * 1440 + s, E0 = di * 1440 + e;
-      if (p.shifts.some(x => x.s < E0 + cfg.minRest * 60 && S0 < x.e + cfg.minRest * 60 && x.di !== di)) return;
-      if (p.shifts.some(x => x.di === di && x.s < E0 && S0 < x.e)) return;
-      const hrs = p.hours + (e - s) / 60;
+      if (p.all.some(x => x.di !== di && x.s < E0 + rest && S0 < x.e + rest)) return;
+      if (p.all.some(x => x.s < E0 && S0 < x.e)) return;
+      const w = otWindows(M, cfg).find(w => S0 >= w.a && S0 < w.z), hrs = (w ? inWin(p, w) : p.hours) + (e - s) / 60;
       if (hrs > cfg.otWeek) return;
       const jobs = {}; p.shifts.forEach(x => { if (x.job) jobs[x.job] = (jobs[x.job] || 0) + 1; });
       const job = Object.keys(jobs).sort((x, y) => jobs[y] - jobs[x])[0] || '';
@@ -1465,38 +1554,52 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     return out.sort((x, y) => (y.known - x.known) || (x.sameDay - y.sameDay) || (x.hrs - y.hrs)).slice(0, 3);
   }
   function coachIssues(M, cfg) {
-    const out = [], add = (sev, rule, msg, sh, el) => { const it = { sev, rule, msg, sh: [].concat(sh || []), el }; out.push(it); return it; };
+    const out = [], add = (sev, rule, msg, sh, el) => { const it = { sev, rule, msg, sh: [].concat(sh || []).filter(x => !x.ghost), el }; out.push(it); return it; };
     M.people.forEach(p => {
       const sh = p.shifts, who = p.who;
-      if (p.hours > cfg.otWeek) add('err', 'ot', who + ': ' + fh(p.hours) + ' (over ' + cfg.otWeek + ')', sh, p.tr);
-      else if (p.hours >= cfg.otWarn) add('warn', 'ot', who + ': ' + fh(p.hours) + ' (near ' + cfg.otWeek + ')', sh, p.tr);
-      sh.forEach((x, i) => {
-        const L = (x.e - x.s) / 60, at = who + ' ' + x.md;
+      p.ot = otOf(M, p, cfg);
+      const w = p.ot.top, wk = p.ot.split ? ' in workweek from ' + wkLabel(M, w) + (w.full ? '' : ', other week not seen yet') : '';
+      if (w.hrs > cfg.otWeek) add('err', 'ot', who + ': ' + fh(w.hrs) + ' (over ' + cfg.otWeek + ')' + wk, sh, p.tr);
+      else if (w.hrs >= cfg.otWarn) add('warn', 'ot', who + ': ' + fh(w.hrs) + ' (near ' + cfg.otWeek + ')' + wk, sh, p.tr);
+      sh.forEach(x => {
+        const L = (x.e - x.s + x.dst) / 60, at = who + ' ' + x.md;
         if (L > cfg.maxShift) add('warn', 'long', at + ': ' + fh(L) + ' shift', x);
         if (L < cfg.minShift) add('info', 'short', at + ': ' + fh(L) + ' shift', x);
         if (p.off.has(x.di)) add('err', 'timeoff', at + ': scheduled on time off', x);
         const a = p.avail[x.di], s0 = x.s - x.di * 1440, e0 = x.e - x.di * 1440;
         if (a && a.none) add('err', 'avail', at + ': not available', x);
         else if (a && !a.all && (s0 < a.s || e0 > a.e)) add('warn', 'avail', at + ': outside availability ' + range(a.s, a.e), x);
-        const nx = sh[i + 1];
-        if (!nx) return;
-        if (nx.s < x.e) add('err', 'overlap', at + ': overlapping shifts', [x, nx]);
-        else if (nx.di === x.di) add('info', 'split', at + ': split shift, ' + fh((nx.s - x.e) / 60) + ' gap', [x, nx]);
-        else if (nx.s - x.e < cfg.minRest * 60) add('warn', 'rest', who + ': ' + fh((nx.s - x.e) / 60) + ' rest ' + x.md + ' → ' + nx.md, [x, nx]);
       });
-      const days = [...new Set(sh.map(x => x.di))].sort((a, b) => a - b);
-      let run = days.length ? 1 : 0, best = run;
-      for (let i = 1; i < days.length; i++) { run = days[i] === days[i - 1] + 1 ? run + 1 : 1; best = Math.max(best, run); }
+      // Pairs in time order against the shift that ends latest so far (a short shift inside a long one is an
+      // overlap, not a split). Cached shifts of the weeks around count when the pair touches this week.
+      let last = null;
+      p.all.forEach(x => {
+        if (last && !(x.ghost && last.ghost)) {
+          const pair = [last, x], at = who + ' ' + last.md;
+          if (x.s < last.e) add('err', 'overlap', at + ': overlapping shifts' + (x.md !== last.md ? ' (' + x.md + ')' : ''), pair);
+          else if (x.di === last.di) add('info', 'split', at + ': split shift, ' + fh((x.s - last.e) / 60) + ' gap', pair);
+          else if (x.s - last.e < cfg.minRest * 60) add('warn', 'rest', who + ': ' + fh((x.s - last.e) / 60) + ' rest ' + last.md + ' → ' + x.md, pair);
+        }
+        if (!last || x.e > last.e) last = x;
+      });
+      const days = [...new Set(p.all.map(x => x.di))].sort((a, b) => a - b);
+      let best = 0;
+      for (let i = 0, j = 0; i < days.length; i++) {
+        if (i && days[i] !== days[i - 1] + 1) j = i;
+        const run = i - j + 1;
+        if (days[i] >= 0 && days[j] <= 6 && run > best) best = run;
+      }
       if (best > cfg.maxStreak) add('warn', 'streak', who + ': ' + best + ' days in a row', sh, p.tr);
     });
-    const ths = [...document.querySelectorAll('.schedule-table thead th.schedule-table__date-header')];
+    const ws = weekSlots(M), wn = new Array(8 * NS).fill(0), src = [];
+    M.isos.forEach((iso, di) => { const nd = needSlots(iso); if (nd) { src[di] = nd.src; nd.n.forEach((v, i) => { wn[di * NS + i] += v; }); } });
     M.days = M.mds.map((md, di) => {
-      const spans = [];
-      M.people.forEach(p => p.shifts.forEach(x => { if (x.di === di) spans.push([x.s - di * 1440, x.e - di * 1440]); }));
-      const s = slotsOf(spans), need = needSlots(M.isos[di], spans), th = ths.find(t => t.textContent.includes(md));
+      const s = ws.slice(di * NS, (di + 1) * NS), n = wn.slice(di * NS, (di + 1) * NS);
+      const need = src[di] || n.some(v => v) ? { n, src: src[di] || src[di - 1] || 'board' } : null, th = M.ths[di];
       const short = need ? shortWins(need.n, s) : [];
       short.forEach(w => add(w.gap > 1 ? 'err' : 'warn', 'cover', md + ': short ' + w.gap + ' · ' + range(w.start, w.end) + ' (' + need.src + ')', null, th)._fill = { di, w });
-      return { md, iso: M.isos[di], s, need, short, th, hours: spans.reduce((a, [x, y]) => a + (y - x) / 60, 0), fc: fcDay(M.isos[di]) };
+      const hours = [...M.people.values()].reduce((a, p) => a + p.shifts.filter(x => x.di === di).reduce((b, x) => b + (x.e - x.s + x.dst) / 60, 0), 0);
+      return { md, iso: M.isos[di], s, need, short, th, hours, fc: fcDay(M.isos[di]) };
     });
     if (M.open.length) add('info', 'open', M.open.length + ' open shift' + (M.open.length > 1 ? 's' : '') + ' not assigned', M.open);
     if (M.staged || M.deleted) add('info', 'pending', 'Not published yet: ' + M.staged + ' new/changed, ' + M.deleted + ' deletion' + (M.deleted === 1 ? '' : 's'));
@@ -1522,15 +1625,16 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     document.querySelectorAll('[data-tm-co]').forEach(el => { if (!M || !el.isConnected) el.removeAttribute('data-tm-co'); });
     if (!M) { document.querySelectorAll('.tm-co-spark').forEach(el => el.remove()); coach = { issues: [], M: null, count: 0 }; refreshCoach(); return; }
     const issues = coachIssues(M, cfg), rank = { err: 3, warn: 2, info: 1 }, mark = new Map();
+    rememberWeek(M);
     issues.forEach(it => it.sh.forEach(x => { const cur = mark.get(x.b); if (!cur || rank[it.sev] > rank[cur.sev]) mark.set(x.b, { sev: it.sev, msg: [] }); (mark.get(x.b).msg).push(it.msg); }));
     document.querySelectorAll('.schedule-table [data-tm-co]').forEach(el => { if (!mark.has(el) && !el.matches('.schedule-table__row__cell--header__summary__duration')) el.removeAttribute('data-tm-co'); });
     mark.forEach((v, b) => { if (b.getAttribute('data-tm-co') !== v.sev) b.setAttribute('data-tm-co', v.sev); const t = 'Coach: ' + v.msg.join('; '); if (b.title !== t) b.title = t; });
     M.people.forEach(p => {
       const dur = p.tr && p.tr.querySelector('.schedule-table__row__cell--header__summary__duration');
       if (!dur) return;
-      const lv = p.hours > cfg.otWeek ? 'err' : p.hours >= cfg.otWarn ? 'warn' : 'ok';
+      const ot = p.ot.top.hrs, lv = ot > cfg.otWeek ? 'err' : ot >= cfg.otWarn ? 'warn' : 'ok';
       if (dur.getAttribute('data-tm-co') !== lv) dur.setAttribute('data-tm-co', lv);
-      const t = fh(p.hours) + ' incl. unpublished · ' + new Set(p.shifts.map(x => x.di)).size + ' days';
+      const t = fh(p.hours) + ' incl. unpublished · ' + new Set(p.shifts.map(x => x.di)).size + ' days' + (p.ot.split ? ' · workweek from ' + wkLabel(M, p.ot.top) + ': ' + fh(ot) : '');
       if (dur.title !== t) dur.title = t;
     });
     // Sparklines share one x range (earliest start to latest end in the week) and one y scale
@@ -1541,7 +1645,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       if (!d.th) return;
       let el = d.th.querySelector(':scope > .tm-co-spark');
       if (!cfg.spark) { if (el) el.remove(); return; }
-      const sig = [lo, hi, max, d.s.join(''), d.need ? d.need.n.join('') : ''].join('|');
+      const sig = [lo, hi, max, d.s.join(), d.need ? d.need.n.join() + d.need.src : '', d.hours, d.fc ? d.fc.total : ''].join('|');
       if (el && el.dataset.sig === sig) return;
       if (!el) { el = h('div', { cls: 'tm-co-spark' }); d.th.appendChild(el); }
       el.dataset.sig = sig;
@@ -1555,6 +1659,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     refreshCoach();
   }
   function jump(it) {
+    // The panel can outlive a re-render of the table: look the issue up again in the latest check
+    it = coach.issues.find(i => i.sev === it.sev && i.msg === it.msg) || it;
     const el = (it.sh[0] && it.sh[0].b) || it.el;
     if (!el || !el.isConnected) return;
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
@@ -1585,7 +1691,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const p = document.getElementById('tm-sq-coach');
     if (!p || !p.classList.contains('open')) return;
     const { issues, M } = coach, cfg = coCfg(), f = forecast();
-    const sig = JSON.stringify([issues.map(i => i.sev + i.msg), cfg, f && f.made, !!M]);
+    const sig = JSON.stringify([issues.map(i => i.sev + i.msg), cfg, fcVer, M && [...M.people.values()].map(p => p.hours)]);
     if (p.dataset.sig === sig) return;
     p.dataset.sig = sig;
     p.textContent = '';
@@ -1627,6 +1733,12 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       inp.addEventListener('change', () => { S.coach = Object.assign({}, S.coach, { [k]: Math.max(0, +inp.value || 0) }); save(); apply(); });
       det.appendChild(h('label', null, h('span', null, label), inp));
     });
+    const ows = h('select', null, h('option', { value: '-1' }, 'Same as schedule'), DAYS.map((d, i) => h('option', { value: String(i) }, d)));
+    ows.value = String(cfg.otStart >= 0 && cfg.otStart <= 6 ? cfg.otStart : -1);
+    const owh = h('input', { type: 'number', min: '0', max: '23', step: '1', value: String(cfg.otHour || 0), title: 'Hour the workweek starts (0-23)' });
+    const owSet = () => { S.coach = Object.assign({}, S.coach, { otStart: +ows.value, otHour: Math.min(23, Math.max(0, Math.round(+owh.value) || 0)) }); save(); apply(); };
+    ows.addEventListener('change', owSet); owh.addEventListener('change', owSet);
+    det.appendChild(h('label', { title: "Square's overtime workweek (Team settings). When it starts on another day than the schedule, the week before or after is taken from the last time you opened it here." }, h('span', null, 'Overtime workweek starts'), h('span', { cls: 'tm-co-ow' }, ows, owh)));
     const sp = h('input', { type: 'checkbox' }); sp.checked = !!cfg.spark;
     sp.addEventListener('change', () => { S.coach = Object.assign({}, S.coach, { spark: sp.checked }); save(); apply(); });
     det.appendChild(h('label', null, h('span', null, 'Coverage sparklines'), sp));
@@ -1636,10 +1748,9 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       const fl = file.files && file.files[0];
       if (!fl) return;
       fl.text().then(txt => {
-        const j = JSON.parse(txt);
-        if (!j || !j.weekday || !Object.values(j.weekday).every(a => Array.isArray(a) && a.length === 24)) throw new Error('not a forecast file (needs weekday.{sun..sat}: 24 hourly numbers)');
+        const j = cleanForecast(JSON.parse(txt));
         localStorage.setItem(FC_KEY, JSON.stringify(j)); fcCache = null; toast('Forecast loaded'); apply();
-      }).catch(err => toast('Forecast not loaded: ' + (err.message || err), true));
+      }).catch(err => toast('Forecast not loaded: ' + (err.message || err), true)).finally(() => { file.value = ''; });
     });
     const lb = h('button', { type: 'button' }, f ? 'Replace forecast…' : 'Load forecast…');
     lb.addEventListener('click', () => file.click());
