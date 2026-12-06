@@ -35,13 +35,15 @@ async () => { const log = []; try {
   // Forecast: Wednesday needs 3 from 5-9 pm
   const wk = {}; ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].forEach(k => wk[k] = new Array(24).fill(0)); [17, 18, 19, 20].forEach(h => wk.wed[h] = 300);
   const fin = p.querySelector('input[type=file]'), dt = new DataTransfer();
-  dt.items.add(new File([JSON.stringify({ v: 1, made: '2026-12-05', splh: 100, weekday: wk, dates: { '2026-11-18': { note: 'day test' } } })], 'f.json', { type: 'application/json' }));
+  dt.items.add(new File([JSON.stringify({ v: 1, made: '2026-12-05', splh: 100, weekday: wk, dates: { '2026-11-18': { note: 'day test', why: 'day why' } } })], 'f.json', { type: 'application/json' }));
   fin.files = dt.files; fin.dispatchEvent(new Event('change')); await sleep(500);
   items = [...p.querySelectorAll('.tm-co-item')].map(x => x.textContent);
   ok('coverage short from forecast', has(/^11\/18: short 2 · 5–9p \(forecast\)/), items.filter(t => /short/.test(t)));
   ok('no gap filler in Day view', !p.querySelector('.tm-co-cands'));
   ok('day strip shows short', /Short 2/.test(document.querySelector('.tm-co-dayspark').textContent));
-  ok('special-day note', /day test/.test(p.textContent));
+  ok('special-day note', /day test/.test(p.textContent) && /day why/.test(p.textContent));
+  const strip = document.querySelector('.tm-ev-day');
+  if (strip) { strip.click(); await sleep(100); const pop = document.getElementById('tm-sq-evpop'); ok('day details show forecast + why', !!pop && /Forecast · \$1,200 expected sales/.test(pop.textContent) && /day why/.test(pop.textContent), pop && pop.textContent.slice(0, 200)); strip.click(); }
   // The week as last seen in Week view: A worked Sun-Tue and Thu 9 h each (36 h); a cached 11/18 shift is replaced by the live day
   const c = { '2026-11-15': { t: Date.now(), days: [9, 9, 9, 10, 9, 0, 0], people: { [fnv(nm(A))]: [[600, 1140, 540], [1440 + 600, 1440 + 1140, 540], [2880 + 600, 2880 + 1140, 540], [3 * 1440 + 480, 3 * 1440 + 1080, 600], [4 * 1440 + 360, 4 * 1440 + 900, 540]] } }, '2026-11-08': { t: Date.now() - 1000, days: [5, 6, 7, 7, 8, 9, 10], people: {} } };
   localStorage.setItem('sqFocusWeeks', JSON.stringify(c)); window.dispatchEvent(new StorageEvent('storage', { key: 'sqFocusWeeks' }));

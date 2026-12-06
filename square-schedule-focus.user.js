@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      3.0.0-exp.5
+// @version      3.0.0-exp.6
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -273,6 +273,8 @@ html.tm-sq-on .tm-co-gap { fill:#ef4444; opacity:.28; }
 #tm-sq-coach .tm-co-sum { color:#c9ced6; margin-bottom:4px; }
 #tm-sq-coach .tm-co-note { color:#f5b942; }
 #tm-sq-coach .tm-co-wowline { color:#c9ced6; }
+#tm-sq-coach .tm-co-why { color:#c9ced6; font-size:12px; margin:1px 0 2px 10px; }
+#tm-sq-coach .tm-co-labor { color:#c9ced6; } #tm-sq-coach .tm-co-labor.tm-co-over { color:#f87171; font-weight:700; }
 #tm-sq-coach .tm-co-wow { display:grid; grid-template-columns:auto repeat(8, 1fr); gap:1px 4px; font-size:11px; text-align:right; color:#c9ced6; margin:2px 0 4px; }
 #tm-sq-coach .tm-co-wow span:nth-child(9n+1) { text-align:left; color:#9aa1ab; }
 #tm-sq-coach .tm-co-wow .tm-co-wowh { color:#9aa1ab; font-weight:700; }
@@ -916,6 +918,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
         h('div', { cls: 'tm-ev-dim' }, 'Need ' + info.needH.toFixed(1) + ' h · scheduled ' + info.schedH.toFixed(1) + ' h'),
         info.short.length ? info.short.map(s => h('div', { cls: 'tm-ev-short' }, 'Short ' + s.gap + ' · ' + range(s.start, s.end))) : h('div', { cls: 'tm-ev-ok' }, '✓ Every slot covered'),
       ] : null,
+      (fc => fc ? [h('div', { cls: 'tm-ev-sub' }, 'Forecast · $' + Math.round(fc.total).toLocaleString() + ' expected sales'),
+        fc.special ? h('div', null, fcLine(fc, info.iso)) : null, fc.why ? h('div', { cls: 'tm-ev-dim' }, fc.why) : null] : null)(fcDay(info.iso)),
       h('div', { cls: 'tm-ev-sub' }, info.events.length ? 'Events' : 'No events listed'),
       info.events.map(e => {
         const low = e.impact === 'low' || (info.cats[e.cat] || {}).defaultOff;
@@ -1387,14 +1391,22 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     WDAY.forEach(k => { if (hrs(j.weekday[k])) out.weekday[k] = j.weekday[k]; });
     const bad = WDAY.filter(k => j.weekday[k] !== undefined && !out.weekday[k]);
     if (bad.length || !Object.keys(out.weekday).length) throw new Error('weekday.' + (bad[0] || 'sun') + ' must be 24 numbers, 0 or more');
-    Object.keys(j.dates && typeof j.dates === 'object' ? j.dates : {}).forEach(iso => {
-      const d = j.dates[iso], x = {};
+    // dates[iso] = {sales, note, lift, why}; an optional days[iso] = {why, note} is merged in
+    const obj = o => (o && typeof o === 'object' ? o : {});
+    [obj(j.dates), obj(j.days)].forEach(src => Object.keys(src).forEach(iso => {
+      const d = src[iso], x = out.dates[iso] || {};
       if (!/^\d{4}-\d\d-\d\d$/.test(iso) || !d || typeof d !== 'object') return;
-      if (hrs(d.sales)) x.sales = d.sales;
-      if (typeof d.note === 'string' && d.note) x.note = d.note.slice(0, 200);
-      if (typeof d.lift === 'number' && isFinite(d.lift)) x.lift = d.lift;
+      if (!x.sales && hrs(d.sales)) x.sales = d.sales;
+      ['note', 'why'].forEach(k => { if (!x[k] && typeof d[k] === 'string' && d[k].trim()) x[k] = d[k].trim().slice(0, 300); });
+      if (x.lift === undefined && typeof d.lift === 'number' && isFinite(d.lift)) x.lift = d.lift;
       if (Object.keys(x).length) out.dates[iso] = x;
-    });
+    }));
+    // The result is stored and cleaned again on every read, so it keeps the input's shape (target as a percent).
+    // labor = {splh_by_weekday_hour: {sun..sat: [24]}, target_labor_pct: 25 or 0.25}; bad parts are dropped
+    const lab = obj(j.labor), byH = obj(lab.splh_by_weekday_hour), t = +lab.target_labor_pct;
+    const splhH = {};
+    WDAY.forEach(k => { if (hrs(byH[k])) splhH[k] = byH[k]; });
+    if (Object.keys(splhH).length || (t > 0 && t < 100)) out.labor = { splh_by_weekday_hour: splhH, target_labor_pct: t > 0 && t < 100 ? (t <= 1 ? t * 100 : t) : 0 };
     return out;
   }
   let fcCache = null, fcVer = 0;
@@ -1530,15 +1542,17 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const d = (f.dates || {})[iso], wd = WDAY[new Date(iso + 'T12:00:00').getDay()];
     const sales = (d && d.sales) || (f.weekday || {})[wd];
     if (!Array.isArray(sales) || sales.length !== 24) return null;
-    const splh = +coCfg().splh || +f.splh || 0;
-    return { sales, total: sales.reduce((a, b) => a + (+b || 0), 0), note: d && d.note, lift: d && d.lift, special: !!d, splh };
+    // Sales per labor hour for each hour: the panel's own setting, else the pack's hourly table, else its single value
+    const own = +coCfg().splh, byH = f.labor && f.labor.splh_by_weekday_hour[wd], one = +f.splh || 0;
+    const splhH = sales.map((_, hr) => own || (byH && byH[hr] > 0 ? byH[hr] : one));
+    return { sales, total: sales.reduce((a, b) => a + (+b || 0), 0), note: d && d.note, why: d && d.why, lift: d && d.lift, special: !!d, splh: splhH.some(v => v > 0), splhH };
   }
   // Needed headcount per 15 min over the day and the night after it (2 x 96 slots): the private
   // forecast first (sales by hour / sales per labor hour), else the event board's staffing blocks.
   function needSlots(iso) {
     const fc = fcDay(iso), n = new Array(2 * NS).fill(0);
     if (fc && fc.splh) {
-      fc.sales.forEach((v, hr) => { const k = v > 0 ? Math.max(1, Math.ceil(v / fc.splh)) : 0; for (let i = 0; i < 4; i++) n[hr * 4 + i] = k; });
+      fc.sales.forEach((v, hr) => { const r = fc.splhH[hr], k = v > 0 && r > 0 ? Math.max(1, Math.ceil(v / r)) : 0; for (let i = 0; i < 4; i++) n[hr * 4 + i] = k; });
       return { n, src: 'forecast' };
     }
     const data = S.events ? loadBoard() : null;
@@ -1826,6 +1840,19 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     refreshCoach();
     buildBarSafe();
   }
+  const fcLine = (fc, iso) => (fc.note || 'special day') + (fc.lift ? ' (' + (fc.lift > 0 ? '+' : '') + Math.round(fc.lift * 100) + '% vs a normal ' + DAYS[new Date(iso + 'T12:00:00').getDay()] + ')' : '');
+  // Labor % of forecast sales, from Square's own labor cost on the page (the script hides the $; only the % is shown)
+  function laborPct(M, sales) {
+    const f = forecast(), target = f && f.labor ? f.labor.target_labor_pct : 0;
+    if (!sales) return null;
+    const money = el => { const v = el && parseFloat(el.textContent.replace(/[^\d.]/g, '')); return v > 0 ? v : 0; };
+    const cost = M.dayOnly ? money(document.querySelector('.timeline-table__footer__labor-cost')) : money(document.querySelector('.schedule-table tfoot .schedule-table__footer__labor-cost'));
+    if (!cost && !target) return null;
+    if (!cost) return { text: 'Target labor ' + Math.round(target) + '% of sales (labor cost not on the page)', over: false };
+    const pct = cost / sales * 100, hrs = M.days.reduce((a, d) => a + d.hours, 0), rate = hrs ? cost / hrs : 0;
+    return { over: target > 0 && pct > target,
+      text: 'Labor ' + Math.round(pct * 10) / 10 + '% of forecast sales' + (target ? ' · target ' + Math.round(target) + '%' + (rate ? ' ≈ ' + fh(target / 100 * sales / rate) : '') : '') };
+  }
   // Week over week, from the previous week as last seen here (Square's own data for it isn't on the page)
   const delta = x => (Math.abs(x) < 0.05 ? '±0' : (x > 0 ? '+' : '−') + fh(Math.abs(x)));
   function wowRows(M, hrs) {
@@ -1859,7 +1886,12 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     p.appendChild(h('div', { cls: 'tm-co-sum' }, fh(hrs) + ' scheduled · ' + [...M.people.values()].filter(x => x.shifts.length).length + ' people · peak ' + Math.max(...M.days.map(d => Math.max(...d.s))) +
       (sales ? ' · forecast $' + Math.round(sales).toLocaleString() + ' · $' + Math.round(sales / Math.max(1, hrs)) + '/labor h' : '')));
     wowRows(M, hrs).forEach(el => p.appendChild(el));
-    if (f) M.days.filter(d => d.fc && d.fc.special).forEach(d => p.appendChild(h('div', { cls: 'tm-co-note' }, d.md + ': ' + (d.fc.note || 'special day') + (d.fc.lift ? ' (' + (d.fc.lift > 0 ? '+' : '') + Math.round(d.fc.lift * 100) + '% vs a normal ' + DAYS[new Date(d.iso + 'T12:00:00').getDay()] + ')' : ''))));
+    if (f) {
+      M.days.filter(d => d.fc && d.fc.special).forEach(d => p.appendChild(h('div', { cls: 'tm-co-note' }, d.md + ': ' + fcLine(d.fc, d.iso),
+        d.fc.why ? h('div', { cls: 'tm-co-why' }, d.fc.why) : null)));
+      const lp = laborPct(M, sales);
+      if (lp) p.appendChild(h('div', { cls: 'tm-co-labor' + (lp.over ? ' tm-co-over' : '') }, lp.text));
+    }
     const lab = { err: 'Problems', warn: 'Warnings', info: 'Notes' };
     ['err', 'warn', 'info'].forEach(sev => {
       const list = issues.filter(i => i.sev === sev);
@@ -1899,7 +1931,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const sp = h('input', { type: 'checkbox' }); sp.checked = !!cfg.spark;
     sp.addEventListener('change', () => { S.coach = Object.assign({}, S.coach, { spark: sp.checked }); save(); apply(); });
     det.appendChild(h('label', null, h('span', null, 'Coverage sparklines'), sp));
-    det.appendChild(h('div', { cls: 'tm-ev-dim' }, f ? 'Forecast: made ' + (f.made || '?') + ', ' + Object.keys(f.dates || {}).length + ' special dates' + (f.splh ? ', $' + f.splh + '/labor h' : '') : 'No forecast loaded. A forecast is a private JSON file you make from your own sales history; it stays in this browser.'));
+    det.appendChild(h('div', { cls: 'tm-ev-dim' }, f ? 'Forecast: made ' + (f.made || '?') + ', ' + Object.keys(f.dates || {}).length + ' special dates' + (f.splh ? ', $' + f.splh + '/labor h' : '') +
+      (f.labor && Object.keys(f.labor.splh_by_weekday_hour).length ? ', hourly sales per labor hour' : '') + (f.labor && f.labor.target_labor_pct ? ', target labor ' + Math.round(f.labor.target_labor_pct) + '%' : '') : 'No forecast loaded. A forecast is a private JSON file you make from your own sales history; it stays in this browser.'));
     const file = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
     file.addEventListener('change', () => {
       const fl = file.files && file.files[0];

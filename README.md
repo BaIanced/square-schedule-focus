@@ -56,12 +56,15 @@ An optional JSON file with expected sales by hour, which you make yourself from 
   "made": "2026-12-05",
   "splh": 90,
   "weekday": { "sun": [24 numbers], "mon": [...], "tue": [...], "wed": [...], "thu": [...], "fri": [...], "sat": [...] },
-  "dates": { "2026-12-31": { "sales": [24 numbers], "note": "New Year's Eve", "lift": 0.35 } }
+  "dates": { "2026-12-31": { "sales": [24 numbers], "note": "New Year's Eve", "lift": 0.35, "why": "Thursday NYE ran +35% the last 3 years" } },
+  "days": { "2027-01-01": { "why": "closed early last year" } },
+  "labor": { "splh_by_weekday_hour": { "sun": [24 numbers], "...": [], "sat": [24 numbers] }, "target_labor_pct": 25 }
 }
 ```
 - `weekday`: expected sales for each hour (0 = midnight to 1 am) of a normal day. Days left out get no forecast. Values must be numbers ≥ 0; a file with a bad weekday list is refused and the loaded pack stays.
-- `dates` (optional): special dates (`YYYY-MM-DD`). `sales` replaces the weekday curve for that date (a bad list falls back to the weekday curve), `note` is shown in the panel, `lift` is the change vs a normal same weekday (0.35 = +35%).
+- `dates` (optional): special dates (`YYYY-MM-DD`). `sales` replaces the weekday curve for that date (a bad list falls back to the weekday curve), `note` is shown in the panel, `lift` is the change vs a normal same weekday (0.35 = +35%), `why` is a longer explanation shown under the note in the Coach panel and in Day details. `days` (optional) is the same per-date block, e.g. for a `why` only.
 - `splh` (optional): sales per labor hour. The panel's own setting overrides it. Without either, the forecast only shows totals.
+- `labor` (optional): `splh_by_weekday_hour` gives sales per labor hour for each weekday and hour (used instead of `splh` where it is above 0; the panel's own setting still wins). `target_labor_pct` (25 or 0.25) shows labor as a % of forecast sales against the target, and about how many hours the target allows. The % uses Square's own labor cost on the page; the dollar amounts stay hidden. Bad parts of `labor` are ignored, and packs without it work as before.
 
 **Privacy**: the file is read in the browser and kept in this browser's localStorage (`sqFocusForecast`). It is never uploaded, and the script contains no sales data. **Remove** deletes it. The Coach also keeps the last 16 weeks it has seen (hours per day, and each person's shift times under a hash of their name, no names) in localStorage (`sqFocusWeeks`) for week-over-week and the overtime-workweek and cross-week checks.
 

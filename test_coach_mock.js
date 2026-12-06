@@ -118,5 +118,13 @@ async () => { const log = []; try {
   ows.value = '-1'; ows.dispatchEvent(new Event('change'));
   it2 = await reload();
   ok('workweek = schedule week again', h2(/: 50 h \(over 40\)$/));
+  // Labor block (v3.0.0-exp.6): hourly sales per labor hour overrides the single value, target labor %, why notes
+  await loadFc({ v: 1, made: '2026-12-07', splh: 100, weekday: wk, dates: { '2026-11-21': { sales: sat, note: 'test day', why: 'test why' } }, days: { '2026-11-20': { why: 'fri why' } },
+    labor: { splh_by_weekday_hour: { sun: 'x', sat: sat.map(v => (v ? 150 : 0)) }, target_labor_pct: 0.25 } });
+  it2 = await reload();
+  ok('hourly splh from labor block', h2(/^11\/21: short 2 · 5–9p/), it2.filter(t => /short/.test(t)));
+  ok('why notes (dates and days)', /test why/.test(p.textContent) && /fri why/.test(p.textContent));
+  ok('labor % vs target', /Labor [\d.]+% of forecast sales · target 25% ≈ [\d.]+ h/.test(p.textContent) || (!document.querySelector('.schedule-table__footer__labor-cost') && /Target labor 25%/.test(p.textContent)));
+  ok('pack info line', /hourly sales per labor hour, target labor 25%/.test(p.textContent));
   localStorage.removeItem('sqFocusForecast'); localStorage.removeItem('sqFocusWeeks');
 } catch (e) { log.push('ERROR ' + e.message + ' ' + e.stack.split('\n')[1]); } return log; }
