@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.6.0
-// @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board.
+// @version      2.7.0
+// @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
@@ -210,6 +210,23 @@ html.tm-sq-on.tm-theme.tm-dark .tm-ev-ok { color:#4ade80; }
 #tm-sq-evpop .tm-ev-low { opacity:.65; }
 #tm-sq-evpop a { color:#8ab4ff; }
 html:not(.tm-sq-on) #tm-sq-evpop { display:none !important; }
+/* Right-click helper menu + toast */
+#tm-sq-ctx { position:fixed; z-index:2147483003; min-width:230px; max-width:320px; padding:5px; display:flex; flex-direction:column; gap:1px; box-sizing:border-box;
+  background:#1b1d21; color:#e6e6e6; border:1px solid #3a3f47; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.6); font:500 14px/1.2 Arial, sans-serif; }
+#tm-sq-ctx button { all:unset; cursor:pointer; display:flex; justify-content:space-between; gap:16px; padding:7px 10px; border-radius:6px; white-space:pre; }
+#tm-sq-ctx button:hover, #tm-sq-ctx button:focus-visible, #tm-sq-ctx button:focus { background:#3d7be0; color:#fff; }
+#tm-sq-ctx button.danger { color:#ff9b8f; }
+#tm-sq-ctx button.danger:hover, #tm-sq-ctx button.danger:focus { background:#b3261e; color:#fff; }
+#tm-sq-ctx button[aria-disabled] { color:#6b717b !important; background:none !important; cursor:default; }
+#tm-sq-ctx button .k { color:#9aa1ab; font-size:12px; }
+#tm-sq-ctx .tm-ctx-h { padding:4px 10px 3px; font-size:12px; font-weight:700; color:#9aa1ab; letter-spacing:.04em; }
+#tm-sq-ctx hr { border:0; border-top:1px solid #3a3f47; margin:4px 2px; }
+#tm-sq-toast { position:fixed; left:50%; bottom:64px; transform:translateX(-50%); z-index:2147483004; display:flex; gap:14px; align-items:center; max-width:min(560px, 90vw);
+  padding:10px 14px; background:#1b1d21; color:#e6e6e6; border:1px solid #3a3f47; border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.6); font:500 14px/1.3 Arial, sans-serif; }
+#tm-sq-toast.err { border-color:#f5b942; }
+#tm-sq-toast button { all:unset; cursor:pointer; color:#8ab4ff; font-weight:700; padding:2px 4px; border-radius:4px; }
+#tm-sq-toast button:focus-visible { outline:2px solid #8ab4ff; }
+html:not(.tm-sq-on) #tm-sq-ctx, html:not(.tm-sq-on) #tm-sq-toast { display:none !important; }
 `;
 
   // Square pop-ups that stay light on dark themes (Ember classes plus Market web components)
@@ -885,6 +902,387 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     }
   }
 
+  // ---- Right-click helper menu + undo ------------------------------------------------
+  // The first right-click on the schedule opens this menu; a second one while it is open lets the
+  // browser's own menu through. Items that change the schedule (delete, paste, duplicate, restore,
+  // undo/redo) run only on a click here or Ctrl+Z/Y, and only drive Square's own shift sheet
+  // (its Save, Delete and Restore buttons), the same as doing it by hand. Nothing is ever published.
+  // Square has no undo, so changes made here or in Square's sheet are kept in a per-tab history.
+  const HIST_KEY = 'sqFocusUndo', CLIP_KEY = 'sqFocusClip', HIST_MAX = 30;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(fn, ms = 4000) {
+    const t0 = Date.now();
+    for (;;) { const v = fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(50); }
+  }
+  const fmt = m => { m = ((m % 1440) + 1440) % 1440; const hh = Math.floor(m / 60); return (hh % 12 || 12) + ':' + pad2(m % 60) + ' ' + (hh < 12 ? 'am' : 'pm'); };
+  const ssGet = (k, d) => { try { return JSON.parse(sessionStorage.getItem(k)) || d; } catch (e) { return d; } };
+  const ssSet = (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  let hist = ssGet(HIST_KEY, { undo: [], redo: [] }), clip = ssGet(CLIP_KEY, null);
+  const saveHist = () => ssSet(HIST_KEY, hist);
+  function pushHist(x) { hist.undo.push(x); if (hist.undo.length > HIST_MAX) hist.undo.shift(); hist.redo = []; saveHist(); }
+  const VERB = { delete: 'delete', create: 'add', edit: 'edit', restore: 'restore' };
+  const describe = x => { const r = x.to || x.rec; return VERB[x.kind] + ' ' + range(r.s, r.e) + ' ' + r.md; };
+
+  // Week grid: a shift record is {who: row title, md: "11/30", s, e: minutes, job, notes}
+  const rowKey = tr => ((tr && tr.querySelector('.schedule-table__row__cell--header__title')) || {}).textContent?.trim() || '';
+  const tdOf = el => el && el.closest && el.closest('.schedule-table td[data-test-weekday-column]');
+  const mdOf = td => td.getAttribute('data-test-weekday-column');
+  const spanOf = b => shiftSpans([b])[0];
+  function recOf(btn) {
+    const td = tdOf(btn), sp = spanOf(btn);
+    return td && sp && { who: rowKey(td.closest('tr')), md: mdOf(td), s: sp[0], e: sp[1] };
+  }
+  function cellOf(rec) {
+    const t = document.querySelector('.schedule-table table');
+    const tr = t && t.tBodies[0] && [...t.tBodies[0].rows].find(r => !r.classList.contains('schedule-table__row--open-shift') && rowKey(r) === rec.who);
+    const td = tr && tr.querySelector(`td[data-test-weekday-column="${rec.md}"]`);
+    if (!td) throw new Error(rec.md + " isn't on screen (open that week in Week view)");
+    return td;
+  }
+  const matches = (rec, deleted) => [...cellOf(rec).querySelectorAll('.schedule-cell-button--existing')].filter(b =>
+    b.classList.contains('schedule-cell-button--deleted') === !!deleted && (sp => sp && sp[0] === rec.s && sp[1] === rec.e)(spanOf(b)));
+  function findShift(rec, deleted) {
+    const b = matches(rec, deleted)[0];
+    if (!b) throw new Error((deleted ? 'deleted shift ' : 'shift ') + range(rec.s, rec.e) + ' not found on ' + rec.md);
+    return b;
+  }
+
+  // Square's shift sheet (mapped live 2026-12-05). Time boxes are FieldKit fields: a value only takes
+  // when wrapped in focus/blur events, so those are dispatched around a native value set.
+  const dlgTitle = d => ((d.querySelector('[data-test-dialog-title]') || {}).textContent || '').trim();
+  const openDialogs = () => [...document.querySelectorAll('.dialog--modal')];
+  const findDialog = title => openDialogs().find(d => dlgTitle(d) === title);
+  function timeParts(dlg, which) {
+    const box = dlg.querySelector(`[data-test-shift-modal-${which}-time]`);
+    const inp = box && (box.matches('input') ? box : box.querySelector('input.field-input-time__hour-input'));
+    let sel = null;
+    for (let a = inp && inp.parentElement, i = 0; a && i < 5 && !sel; a = a.parentElement, i++) sel = a.querySelector('.field-input-time__period-select select');
+    return { inp, sel };
+  }
+  function readTime(dlg, which) {
+    const { inp, sel } = timeParts(dlg, which);
+    const m = inp && /^\s*(\d{1,2}):(\d{2})\s*$/.exec(inp.value);
+    return m && sel ? (+m[1] % 12) * 60 + +m[2] + (sel.value === 'PM' ? 720 : 0) : null;
+  }
+  function dateText(dlg, which) {
+    const b = dlg.querySelector(`[data-test-shift-modal-${which}-date]`);
+    const l = b && (b.matches('.form-field-date__label') ? b : b.querySelector('.form-field-date__label') || b);
+    return l ? l.textContent.trim() : '';
+  }
+  function readSheet(dlg) {
+    const job = dlg.querySelector('input.form-field-input-searchable__input'), notes = dlg.querySelector('textarea.form-field__textarea');
+    const s = readTime(dlg, 'start'), sd = dateText(dlg, 'start'), ed = dateText(dlg, 'end');
+    let e = readTime(dlg, 'end');
+    if (s != null && e != null && (e <= s || (sd && ed && sd !== ed))) e += 1440;
+    return { job: job ? job.value.trim() : '', s, e, notes: notes ? notes.value : '', sd, ed };
+  }
+  function setVal(el, v) {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    el.dispatchEvent(new FocusEvent('focus')); el.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (el instanceof HTMLTextAreaElement) el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new FocusEvent('blur')); el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  }
+  async function setTime(dlg, which, min) {
+    const { inp, sel } = timeParts(dlg, which);
+    if (!inp || !sel) throw new Error('Square changed its shift sheet (no ' + which + ' time)');
+    min = ((min % 1440) + 1440) % 1440;
+    const hh = Math.floor(min / 60), per = hh < 12 ? 'AM' : 'PM';
+    setVal(inp, (hh % 12 || 12) + ':' + pad2(min % 60));
+    if (sel.value !== per) { sel.value = per; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (!await waitFor(() => readTime(dlg, which) === min, 800)) throw new Error('the ' + which + " time didn't take");
+  }
+  async function setJob(dlg, job) {
+    const inp = dlg.querySelector('input.form-field-input-searchable__input');
+    if (!inp) throw new Error('Square changed its shift sheet (no Job box)');
+    if (inp.value.trim() === job) return;
+    inp.dispatchEvent(new FocusEvent('focus')); inp.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); inp.click();
+    const opt = await waitFor(() => document.querySelector(`.form-field-input-searchable__popover.popover--is-active .form-field-input-searchable__option[data-test-searchable-option="${CSS.escape(job)}"]`), 2000);
+    if (!opt) throw new Error('job "' + job + '" is not offered for this person');
+    ['mousedown', 'mouseup', 'click'].forEach(t => opt.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true })));
+    if (!await waitFor(() => inp.value.trim() === job, 1500)) throw new Error("the job didn't take");
+  }
+  async function fill(dlg, rec) {
+    if (rec.job) await setJob(dlg, rec.job);
+    await setTime(dlg, 'start', rec.s);
+    await setTime(dlg, 'end', rec.e);
+    const n = dlg.querySelector('textarea.form-field__textarea');
+    if (n && n.value !== (rec.notes || '')) setVal(n, rec.notes || '');
+    const got = readSheet(dlg);
+    if (got.s !== rec.s || got.e !== rec.e || (rec.job && got.job !== rec.job)) throw new Error('the sheet shows other values than intended');
+  }
+  async function openSheet(btn, title) {
+    btn.click();
+    const dlg = await waitFor(() => findDialog(title));
+    if (!dlg) throw new Error('Square\'s "' + title + '" sheet didn\'t open');
+    await waitFor(() => title !== 'Edit shift' || readTime(dlg, 'start') != null, 1500);
+    return dlg;
+  }
+  async function pressAndWait(dlg, sel) {
+    const b = dlg.querySelector(sel);
+    if (!b) throw new Error('Square changed its shift sheet (button missing)');
+    b.click();
+    if (!await waitFor(() => !dlg.isConnected, 5000)) {
+      const msg = [...dlg.querySelectorAll('[class*="error"]')].map(x => x.textContent.trim()).filter(Boolean)[0];
+      throw new Error("Square didn't accept it" + (msg ? ': ' + msg.slice(0, 120) : ''));
+    }
+  }
+  // Abort path: close with X, and if Square asks about unsaved changes, Discard (never Save Changes).
+  async function discard(dlg) {
+    if (!dlg.isConnected) return;
+    const x = dlg.querySelector('[data-test-dialog-close-icon]');
+    if (x) x.click();
+    const d = await waitFor(() => document.querySelector('[data-test-discard-changes]') || (!dlg.isConnected && 'gone'), 2000);
+    if (d && d !== 'gone') d.click();
+    await waitFor(() => !dlg.isConnected, 2000);
+  }
+
+  async function opCreate(rec) {
+    if (rec.e > 1440) throw new Error('overnight shifts need the End Date, add this one by hand');
+    const b = cellOf(rec).querySelector('.schedule-cell-button--create:not([disabled])');
+    if (!b) throw new Error('no free slot on ' + rec.md + ' (past day, or the cell has no add button)');
+    const dlg = await openSheet(b, 'Add shift');
+    if (dlg.querySelectorAll('input[type=checkbox]:checked:not(.color-swatch)').length > 1) throw new Error('"Repeat shift" is preset in the sheet');
+    await fill(dlg, rec);
+    await pressAndWait(dlg, '[data-test-modal-button=primary]');
+  }
+  async function opDelete(rec) {
+    const dlg = await openSheet(findShift(rec), 'Edit shift');
+    const got = readSheet(dlg);
+    if (got.s !== rec.s || got.e !== rec.e) throw new Error('the sheet opened a different shift');
+    const before = matches(rec, true).length;
+    await pressAndWait(dlg, '[data-test-modal-button=secondary].button--destructive');
+    // A published shift stays as a staged deletion (undo = Restore); an unpublished one is gone (undo = add again)
+    const pub = !!await waitFor(() => matches(rec, true).length > before, 1500);
+    return { rec: Object.assign({}, rec, { job: got.job, notes: got.notes }), pub };
+  }
+  async function opRestore(rec) {
+    findShift(rec, true).click();
+    const dlg = await waitFor(() => openDialogs()[0]);
+    if (!dlg) throw new Error("Square's sheet didn't open");
+    const r = await waitFor(() => [...dlg.querySelectorAll('button')].find(x => /restore/i.test(x.textContent)), 2000);
+    if (!r) throw new Error('no Restore button in the sheet');
+    r.click();
+    if (!await waitFor(() => !dlg.isConnected, 2500)) throw new Error('Restore needs another click in the sheet, do it by hand');
+    if (!await waitFor(() => matches(rec, false).length, 2000)) throw new Error("the shift didn't come back");
+  }
+  async function opUpdate(from, to) {
+    const dlg = await openSheet(findShift(from), 'Edit shift');
+    await fill(dlg, to);
+    await pressAndWait(dlg, '[data-test-modal-button=primary]');
+  }
+  const OPS = {
+    delete: { undo: x => (x.pub ? opRestore(x.rec) : opCreate(x.rec)), redo: async x => { x.pub = (await opDelete(x.rec)).pub; } },
+    create: { undo: x => opDelete(x.rec), redo: x => opCreate(x.rec) },
+    restore: { undo: x => opDelete(x.rec), redo: x => opRestore(x.rec) },
+    edit: { undo: x => opUpdate(x.to, x.from), redo: x => opUpdate(x.from, x.to) },
+  };
+
+  // One sheet-driving action at a time; on any failure close what we opened (Discard) and say why.
+  let driving = false;
+  async function drive(label, fn) {
+    if (driving) { toast('Still working on the last change…', true); return false; }
+    if (openDialogs().length) { toast("Close Square's open sheet first", true); return false; }
+    driving = true;
+    try { await fn(); return true; }
+    catch (err) {
+      for (const d of openDialogs()) await discard(d);
+      toast(label + ' failed: ' + (err && err.message || err), true);
+      return false;
+    } finally { driving = false; }
+  }
+  const undoBtn = ['Undo', () => undoRedo(false)];
+  async function undoRedo(redo) {
+    const from = redo ? hist.redo : hist.undo, to = redo ? hist.undo : hist.redo, x = from[from.length - 1];
+    if (!x) return toast(redo ? 'Nothing to redo' : 'Nothing to undo');
+    if (!document.querySelector('.schedule-table')) return toast('Undo and redo work in Week view', true);
+    if (await drive(redo ? 'Redo' : 'Undo', () => OPS[x.kind][redo ? 'redo' : 'undo'](x))) {
+      from.pop(); to.push(x); saveHist();
+      toast((redo ? 'Redone: ' : 'Undone: ') + describe(x), false, redo ? undoBtn : ['Redo', () => undoRedo(true)]);
+    }
+  }
+
+  function readCopy(btn) {
+    return drive('Copy', async () => {
+      const r = recOf(btn);
+      let got = { job: (btn.querySelector('.schedule-cell-button__title') || {}).textContent?.trim() || '', notes: '' };
+      if (!/--in-past/.test(btn.className) && !btn.disabled) { const dlg = await openSheet(btn, 'Edit shift'); got = readSheet(dlg); await discard(dlg); }
+      clip = { job: got.job, s: r.s, e: r.e, notes: got.notes || '' };
+      ssSet(CLIP_KEY, clip);
+    });
+  }
+  async function copyShift(btn) { if (await readCopy(btn)) toast('Copied ' + range(clip.s, clip.e) + (clip.job ? ' · ' + clip.job : '') + '. Right-click an empty cell to paste.'); }
+  function pasteInto(td, rec, label) {
+    const r = Object.assign({}, rec, { who: rowKey(td.closest('tr')), md: mdOf(td) });
+    return drive(label, async () => { await opCreate(r); pushHist({ kind: 'create', rec: r }); toast('Added ' + range(r.s, r.e) + ' ' + r.md, false, undoBtn); });
+  }
+  async function duplicateNext(btn) {
+    const next = tdOf(btn).nextElementSibling;
+    if (await readCopy(btn)) await pasteInto(next, clip, 'Duplicate');
+  }
+  function deleteShift(btn) {
+    return drive('Delete', async () => {
+      const r = await opDelete(recOf(btn));
+      pushHist({ kind: 'delete', rec: r.rec, pub: r.pub });
+      toast('Deleted ' + range(r.rec.s, r.rec.e) + ' ' + r.rec.md, false, undoBtn);
+    });
+  }
+  function restoreShift(btn) {
+    return drive('Restore', async () => { const r = recOf(btn); await opRestore(r); pushHist({ kind: 'restore', rec: r }); toast('Restored ' + range(r.s, r.e) + ' ' + r.md, false, undoBtn); });
+  }
+  function copyText(btn) {
+    const sp = spanOf(btn);
+    if (!sp) return;
+    const txt = fmt(sp[0]) + ' – ' + fmt(sp[1]);
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('Copied "' + txt + '"'), () => toast("The browser didn't allow the clipboard", true));
+  }
+
+  // Edits made by hand in Square's own sheet also go into the history (read when the sheet opens
+  // and when Save/Delete is clicked). Week view only, one shift at a time; repeats and date moves are skipped.
+  let manual = null;
+  document.addEventListener('click', e => {
+    if (driving || !e.target.closest) return;
+    const cellBtn = e.target.closest('.schedule-table .schedule-cell-button');
+    if (cellBtn) {
+      const td = tdOf(cellBtn);
+      if (!td || cellBtn.disabled) return;
+      const m = manual = { who: rowKey(td.closest('tr')), md: mdOf(td) };
+      openSheetWatch(m);
+      return;
+    }
+    const fb = e.target.closest('[data-test-modal-button]');
+    const m = manual;
+    if (!fb || !m || !m.dlg || !m.dlg.contains(fb) || !m.before) return;
+    const add = dlgTitle(m.dlg) === 'Add shift', del = fb.matches('.button--destructive');
+    if (!add && !del && fb.getAttribute('data-test-modal-button') !== 'primary') return;
+    const after = readSheet(m.dlg), repeat = m.dlg.querySelectorAll('input[type=checkbox]:checked:not(.color-swatch)').length > 1;
+    const rec = v => ({ who: m.who, md: m.md, job: v.job, s: v.s, e: v.e, notes: v.notes });
+    let delBefore = 0;
+    try { if (del) delBefore = matches(rec(m.before), true).length; } catch (err) { return; }
+    waitFor(() => !m.dlg.isConnected, 6000).then(async gone => {
+      if (!gone || driving) return;
+      if (del) {
+        const r = rec(m.before), pub = !!await waitFor(() => { try { return matches(r, true).length > delBefore; } catch (err) { return false; } }, 1500);
+        pushHist({ kind: 'delete', rec: r, pub });
+        toast('Deleted ' + range(r.s, r.e) + ' ' + r.md, false, undoBtn);
+      } else if (after.s != null && after.e != null && after.sd === m.before.sd && !repeat) {
+        if (add) { pushHist({ kind: 'create', rec: rec(after) }); toast('Added ' + range(after.s, after.e) + ' ' + m.md, false, undoBtn); }
+        else if (JSON.stringify(rec(after)) !== JSON.stringify(rec(m.before))) { pushHist({ kind: 'edit', from: rec(m.before), to: rec(after) }); toast('Saved ' + range(after.s, after.e) + ' ' + m.md, false, undoBtn); }
+      }
+    });
+  }, true);
+  async function openSheetWatch(m) {
+    const dlg = await waitFor(() => findDialog('Edit shift') || findDialog('Add shift'), 3000);
+    if (!dlg || manual !== m) return;
+    if (dlgTitle(dlg) === 'Edit shift') await waitFor(() => readTime(dlg, 'start') != null, 1500);
+    m.dlg = dlg; m.before = readSheet(dlg);
+  }
+
+  document.addEventListener('keydown', e => {
+    if (!document.documentElement.classList.contains('tm-sq-on') || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase(), t = e.target;
+    if ((k !== 'z' && k !== 'y') || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) || openDialogs().length) return;
+    e.preventDefault(); e.stopPropagation();
+    undoRedo(k === 'y' || e.shiftKey);
+  }, true);
+
+  // Toast with an optional action button (e.g. Undo)
+  let toastTimer = 0;
+  function toast(msg, err, action) {
+    let t = document.getElementById('tm-sq-toast');
+    if (!t) { t = h('div', { id: 'tm-sq-toast', role: 'status', 'aria-live': 'polite' }); document.body.appendChild(t); }
+    t.className = err ? 'err' : '';
+    t.textContent = msg;
+    if (action) { const b = h('button', { type: 'button' }, action[0]); b.addEventListener('click', () => { t.remove(); action[1](); }); t.appendChild(b); }
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), err ? 10000 : 7000);
+  }
+
+  // The menu itself
+  let ctx = null;
+  function closeCtx() { if (ctx) { ctx.remove(); ctx = null; } }
+  function openCtx(x, y, t) {
+    const items = [];
+    const add = (label, fn, o = {}) => items.push({ label, fn, ...o });
+    const sep = () => items.length && items[items.length - 1] !== '-' && items.push('-');
+    const week = !!document.querySelector('.schedule-table');
+    const shift = t.closest('.schedule-cell-button--existing, .timeline-schedule-cell-button--existing');
+    const td = tdOf(t), th = t.closest('th.schedule-table__date-header');
+    const wk = { title: 'Week view only' };
+    if (shift) {
+      const inWeek = !!tdOf(shift), past = /--in-past/.test(shift.className) || shift.disabled, del = shift.classList.contains('schedule-cell-button--deleted');
+      const sp = spanOf(shift), next = inWeek && tdOf(shift).nextElementSibling;
+      if (sp) add(range(sp[0], sp[1]), null, { head: true });
+      add('Edit…', () => (shift.querySelector('.timeline-schedule-cell-button__time-entry') || shift).click(), { dis: shift.disabled });
+      if (del) add('Restore shift', () => restoreShift(shift), { dis: !inWeek || shift.disabled, ...wk });
+      add('Copy shift', () => copyShift(shift), { dis: !inWeek, ...wk });
+      add('Copy times as text', () => copyText(shift), { dis: !sp });
+      add('Duplicate to next day', () => duplicateNext(shift), { dis: !inWeek || !next || !next.matches('td[data-test-weekday-column]'), title: 'Same person, the next day (this week only)' });
+      add('Delete shift', () => deleteShift(shift), { dis: !inWeek || past || del, danger: true, title: inWeek ? 'Undo brings it back' : wk.title });
+    } else if (td) {
+      const create = td.querySelector('.schedule-cell-button--create:not([disabled])');
+      add('Paste shift' + (clip ? ' ' + range(clip.s, clip.e) : ''), () => pasteInto(td, clip, 'Paste'), { dis: !clip || !create, title: clip ? (create ? clip.job : 'No add button here (past day?)') : 'Copy a shift first' });
+      add('Add shift here…', () => create.click(), { dis: !create });
+    } else if (th) {
+      const col = (headerDays(th.closest('.schedule-table')) || []).find(c => th.textContent.includes(c.date));
+      const strip = th.querySelector('.tm-ev');
+      if (col) {
+        add('Hide ' + col.day, () => { S.hidden = S.hidden.concat(col.day); save(); apply(); });
+        add('Only ' + col.day, () => { S.hidden = DAYS.filter(d => d !== col.day); save(); apply(); });
+      }
+      add('Show all days', () => { S.hidden = []; save(); apply(); }, { dis: !S.hidden.length });
+      add('Day details', () => openPop(strip, strip._tmInfo), { dis: !strip || !strip._tmInfo, title: strip ? '' : 'Turn on Events' });
+    }
+    sep();
+    const u = hist.undo[hist.undo.length - 1], r = hist.redo[hist.redo.length - 1];
+    add('Undo' + (u ? ' ' + describe(u) : ''), () => undoRedo(false), { dis: !u || !week, key: 'Ctrl+Z' });
+    add('Redo' + (r ? ' ' + describe(r) : ''), () => undoRedo(true), { dis: !r || !week, key: 'Ctrl+Y' });
+    sep();
+    const tog = (label, k) => add(label, () => { S[k] = !S[k]; save(); apply(); }, { on: !!S[k] });
+    tog('Events', 'events');
+    if (week) tog('Fit', 'fit');
+    tog('Read', 'read');
+    add('Colors…', () => togglePanel(true));
+
+    closeCtx();
+    ctx = h('div', { id: 'tm-sq-ctx', role: 'menu', 'aria-label': 'Schedule helper' });
+    items.forEach(it => {
+      if (it === '-') return ctx.appendChild(h('hr'));
+      if (it.head) return ctx.appendChild(h('div', { cls: 'tm-ctx-h' }, it.label));
+      const b = h('button', { type: 'button', role: 'menuitem', cls: it.danger ? 'danger' : '' }, h('span', null, (it.on !== undefined ? (it.on ? '✓ ' : '   ') : '') + it.label), it.key ? h('span', { cls: 'k' }, it.key) : null);
+      if (it.title) b.title = it.title;
+      if (it.dis) b.setAttribute('aria-disabled', 'true');
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (it.dis) return; closeCtx(); it.fn(); });
+      ctx.appendChild(b);
+    });
+    document.body.appendChild(ctx);
+    ctx.style.left = Math.max(4, Math.min(innerWidth - ctx.offsetWidth - 4, x)) + 'px';
+    ctx.style.top = Math.max(4, Math.min(innerHeight - ctx.offsetHeight - 4, y)) + 'px';
+    const first = ctx.querySelector('button:not([aria-disabled])');
+    if (first) first.focus({ preventScroll: true });
+  }
+  document.addEventListener('contextmenu', e => {
+    if (ctx) { closeCtx(); return; } // second right-click: the browser's own menu
+    const t = e.target;
+    if (!document.documentElement.classList.contains('tm-sq-on') || !t.closest) return;
+    if (t.closest('input, textarea, select, [contenteditable], a[href], .dialog--modal, .popover, #tm-sq-theme, #tm-sq-evpop')) return;
+    if (!t.closest('.schedule-table, .timeline-table__wrapper, #tm-sq-bar, .tm-ev-day')) return;
+    e.preventDefault();
+    openCtx(e.clientX, e.clientY, t);
+  }, true);
+  document.addEventListener('mousedown', e => { if (ctx && e.button !== 2 && !ctx.contains(e.target)) closeCtx(); }, true);
+  document.addEventListener('keydown', e => {
+    if (!ctx) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeCtx(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const bs = [...ctx.querySelectorAll('button:not([aria-disabled])')], i = bs.indexOf(document.activeElement);
+    if (bs.length) bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus();
+  }, true);
+  window.addEventListener('blur', closeCtx);
+  window.addEventListener('scroll', closeCtx, true);
+
   // ---- Main ------------------------------------------------------------------------
   let busy = false;
   function apply() {
@@ -901,7 +1299,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       html.classList.toggle('tm-day', on && !table && !!timeline);
       applyTheme();
       applyNav();
-      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); closePop(); return; }
+      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); closePop(); closeCtx(); return; }
       ensureFont();
       setText(styleEl('tm-sq-base'), BASE_CSS);
       setText(styleEl('tm-sq-themecss'), THEME_CSS + SHIFT_CSS);
@@ -935,7 +1333,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 120); };
   new MutationObserver(muts => {
     // ignore changes inside our own bar and panel
-    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop'))) return;
+    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop, #tm-sq-ctx, #tm-sq-toast'))) return;
     schedule();
   }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', schedule);
