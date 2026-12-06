@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Square Schedule – Focus View
 // @namespace    vince.square.schedule
-// @version      2.7.1
+// @version      3.0.0-exp.1
 // @description  Week + Day view: hide days, collapse sidebar, fit staff on screen, hide labor $, readability, color themes with custom picker, time-first shift labels, quiet "+" slots, unpublished-shift highlight, time-entry fix, events and staffing overlay from the public Warehouse Event Board, right-click menu with copy/paste/delete and undo.
 // @match        https://app.squareup.com/dashboard/*
 // @run-at       document-idle
@@ -227,6 +227,50 @@ html:not(.tm-sq-on) #tm-sq-evpop { display:none !important; }
 #tm-sq-toast button { all:unset; cursor:pointer; color:#8ab4ff; font-weight:700; padding:2px 4px; border-radius:4px; }
 #tm-sq-toast button:focus-visible { outline:2px solid #8ab4ff; }
 html:not(.tm-sq-on) #tm-sq-ctx, html:not(.tm-sq-on) #tm-sq-toast { display:none !important; }
+`;
+
+  const COACH_CSS = `
+/* Coach: badges, hours, sparklines, panel */
+html.tm-sq-on .schedule-cell-button[data-tm-co] { position:relative; }
+html.tm-sq-on .schedule-cell-button[data-tm-co]::after { content:""; position:absolute; top:2px; right:2px; width:7px; height:7px; border-radius:50%; pointer-events:none; box-shadow:0 0 0 1.5px rgba(0,0,0,.45); }
+html.tm-sq-on .schedule-cell-button[data-tm-co=err]::after { background:#ef4444; }
+html.tm-sq-on .schedule-cell-button[data-tm-co=warn]::after { background:#f5b942; }
+html.tm-sq-on .schedule-cell-button[data-tm-co=info]::after { background:#60a5fa; }
+html.tm-sq-on .schedule-table__row__cell--header__summary__duration[data-tm-co=warn] { color:#d97706 !important; font-weight:700; }
+html.tm-sq-on .schedule-table__row__cell--header__summary__duration[data-tm-co=err] { color:#ef4444 !important; font-weight:700; }
+html.tm-sq-on .tm-co-flash { animation:tm-co-flash 1.6s ease-out; }
+@keyframes tm-co-flash { 0%,40% { outline:3px solid #f5b942; outline-offset:2px; } 100% { outline:3px solid transparent; outline-offset:6px; } }
+html.tm-sq-on .tm-co-spark { display:block; margin-top:3px; height:18px; }
+html.tm-sq-on .tm-co-spark svg { display:block; width:100%; height:18px; }
+html.tm-sq-on .tm-co-area { fill:color-mix(in srgb, var(--tm-accent, #3d7be0) 45%, transparent); stroke:var(--tm-accent, #3d7be0); stroke-width:.8; vector-effect:non-scaling-stroke; }
+html.tm-sq-on .tm-co-need { fill:none; stroke:var(--tm-warn, #b45309); stroke-width:1.4; stroke-dasharray:3 2; vector-effect:non-scaling-stroke; }
+html.tm-sq-on .tm-co-gap { fill:#ef4444; opacity:.28; }
+#tm-sq-bar button.warn { box-shadow:inset 0 -3px 0 #f5b942; }
+#tm-sq-coach { position:fixed; right:10px; z-index:2147483001; width:360px; display:none; flex-direction:column; gap:4px;
+  background:#1b1d21; color:#e6e6e6; border:1px solid #3a3f47; border-radius:10px; padding:12px; box-shadow:0 8px 24px rgba(0,0,0,.6);
+  font:500 13px/1.3 Arial, sans-serif; max-height:calc(100vh - 80px); overflow-y:auto; box-sizing:border-box; }
+#tm-sq-coach.open { display:flex; }
+#tm-sq-coach .tm-head { display:flex; justify-content:space-between; align-items:center; font-weight:700; font-size:13px; color:#9aa1ab; text-transform:uppercase; letter-spacing:.06em; }
+#tm-sq-coach button { all:unset; cursor:pointer; box-sizing:border-box; }
+#tm-sq-coach button:focus-visible { outline:2px solid #8ab4ff; outline-offset:1px; }
+#tm-sq-coach .tm-co-x { font-size:18px; padding:0 6px; color:#9aa1ab; }
+#tm-sq-coach .tm-co-sum { color:#c9ced6; margin-bottom:4px; }
+#tm-sq-coach .tm-co-note { color:#f5b942; }
+#tm-sq-coach .tm-co-sub { font-weight:700; font-size:12px; text-transform:uppercase; letter-spacing:.06em; margin:8px 0 2px; }
+#tm-sq-coach .tm-co-sub.tm-co-err { color:#f87171; } #tm-sq-coach .tm-co-sub.tm-co-warn { color:#f5b942; } #tm-sq-coach .tm-co-sub.tm-co-info { color:#93c5fd; }
+#tm-sq-coach .tm-co-item { display:block; padding:4px 7px; border-radius:6px; border-left:3px solid #3a3f47; }
+#tm-sq-coach .tm-co-item.tm-co-err { border-left-color:#ef4444; } #tm-sq-coach .tm-co-item.tm-co-warn { border-left-color:#f5b942; } #tm-sq-coach .tm-co-item.tm-co-info { border-left-color:#60a5fa; }
+#tm-sq-coach .tm-co-item:hover { background:#2b2f36; }
+#tm-sq-coach .tm-co-cands { display:flex; flex-wrap:wrap; gap:4px; margin:2px 0 4px 10px; }
+#tm-sq-coach .tm-co-cands button, #tm-sq-coach .tm-presets button { background:#2b2f36; padding:5px 8px; border-radius:6px; font-weight:600; }
+#tm-sq-coach .tm-co-cands button:hover, #tm-sq-coach .tm-presets button:hover { background:#3d7be0; color:#fff; }
+#tm-sq-coach .tm-presets { display:flex; gap:4px; margin-top:6px; }
+#tm-sq-coach .tm-ev-dim { color:#9aa1ab; } #tm-sq-coach .tm-ev-ok { color:#4ade80; }
+#tm-sq-coach details { margin-top:10px; border-top:1px solid #3a3f47; padding-top:8px; display:flex; flex-direction:column; gap:5px; }
+#tm-sq-coach summary { cursor:pointer; color:#9aa1ab; font-weight:700; }
+#tm-sq-coach label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:3px 0; }
+#tm-sq-coach input[type=number] { width:64px; background:#2b2f36; color:#e6e6e6; border:1px solid #3a3f47; border-radius:5px; padding:3px 5px; font:inherit; }
+html:not(.tm-sq-on) #tm-sq-coach { display:none !important; }
 `;
 
   // Square pop-ups that stay light on dark themes (Ember classes plus Market web components)
@@ -638,7 +682,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const p = buildPanel();
     const bar = document.getElementById('tm-sq-bar');
     const want = open === undefined ? !p.classList.contains('open') : open;
-    if (want) {
+    if (want) { document.getElementById('tm-sq-coach')?.classList.remove('open');
       refreshPanel();
       const bh = bar ? bar.getBoundingClientRect().height : 44;
       p.style.bottom = (bh + 16) + 'px';
@@ -659,7 +703,8 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     const cols = week ? headerDays(table) : [];
     const order = cols.length === 7 ? cols.map(c => c.day) : DAYS;
     const panelOpen = document.getElementById('tm-sq-theme')?.classList.contains('open');
-    const sig = [week, order.join(), S.hidden.join(), S.nav, S.fit, S.read, S.events, S.theme, panelOpen].join('|');
+    const coachOpen = !!document.getElementById('tm-sq-coach')?.classList.contains('open');
+    const sig = [week, order.join(), S.hidden.join(), S.nav, S.fit, S.read, S.events, S.theme, panelOpen, coachOpen, coach.count].join('|');
     if (bar.dataset.sig === sig) return;
     bar.dataset.sig = sig;
     bar.textContent = '';
@@ -681,6 +726,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     if (week) mk('Fit', S.fit ? 'on' : '', () => { S.fit = !S.fit; }, 'Fit every team member on screen');
     mk('Events', S.events ? 'on' : '', () => { S.events = !S.events; }, 'Events, weather and staffing needs from the Warehouse Event Board');
     mk('Read', S.read ? 'on' : '', () => { S.read = !S.read; }, 'Readability: font, spacing, row stripes, row highlight');
+    if (week) mk(coach.count ? 'Coach ' + coach.count : 'Coach', coachOpen ? 'on' : coach.count ? 'warn' : '', () => { toggleCoach(); }, 'Schedule checks, coverage and gap filling' + (coach.count ? ' · ' + coach.count + ' to look at' : ''));
     mk('Colors', panelOpen ? 'on' : '', () => { togglePanel(); }, 'Theme and custom colors');
   }
 
@@ -1278,7 +1324,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
     if (ctx) { closeCtx(); return; } // second right-click: the browser's own menu
     const t = e.target;
     if (!document.documentElement.classList.contains('tm-sq-on') || !t.closest) return;
-    if (t.closest('input, textarea, select, [contenteditable], a[href], .dialog--modal, .popover, #tm-sq-theme, #tm-sq-evpop')) return;
+    if (t.closest('input, textarea, select, [contenteditable], a[href], .dialog--modal, .popover, #tm-sq-theme, #tm-sq-evpop, #tm-sq-coach')) return;
     if (!t.closest('.schedule-table, .timeline-table__wrapper, #tm-sq-bar, .tm-ev-day')) return;
     e.preventDefault();
     openCtx(e.clientX, e.clientY, t);
@@ -1294,6 +1340,321 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   }, true);
   window.addEventListener('blur', closeCtx);
   window.addEventListener('scroll', closeCtx, true);
+
+  // ---- Coach: schedule checks, hours, coverage sparklines, gap filler, forecast ---------------
+  // Reads the Week grid only. The one write is the gap filler's Add button: a user click that goes
+  // through the same sheet driver (and undo history) as the right-click menu. Nothing leaves the browser.
+  const FC_KEY = 'sqFocusForecast';
+  const CO_DEF = { otWeek: 40, otWarn: 36, maxShift: 10, minShift: 3, minRest: 10, maxStreak: 6, spark: true, splh: 0 };
+  const CO_FIELDS = [['otWeek', 'Weekly overtime after (h)'], ['otWarn', 'Warn from (h)'], ['maxShift', 'Long shift over (h)'], ['minShift', 'Short shift under (h)'],
+    ['minRest', 'Rest between shifts (h)'], ['maxStreak', 'Max days in a row'], ['splh', 'Sales per labor hour (forecast)']];
+  const coCfg = () => Object.assign({}, CO_DEF, S.coach || {});
+  const SL = 15, NS = 96;
+  const fh = x => (Math.round(x * 10) / 10) + ' h';
+  let fcCache = null;
+  function forecast() {
+    if (fcCache === null) { try { fcCache = JSON.parse(localStorage.getItem(FC_KEY)) || false; } catch (e) { fcCache = false; } }
+    return fcCache || null;
+  }
+  window.addEventListener('storage', e => { if (e.key === FC_KEY) { fcCache = null; schedule(); } });
+  // Square's availability text: "Available All day", "Not available", "Available 12:20 – 9 pm",
+  // "Available 10 am – 2 pm", "Available 11 – 12 am" (start takes the end's am/pm; an end of 12 am is midnight).
+  function parseAvail(txt) {
+    txt = (txt || '').replace(/\s+/g, ' ').trim();
+    if (/^not available/i.test(txt)) return { none: true };
+    if (/all day/i.test(txt)) return { all: true };
+    const m = /(\d{1,2})(?::(\d\d))?\s*(am|pm)?\s*[–-]\s*(\d{1,2})(?::(\d\d))?\s*(am|pm)/i.exec(txt);
+    if (!m) return null;
+    const cv = (hh, mm, ap) => (+hh % 12) * 60 + (+mm || 0) + (/pm/i.test(ap) ? 720 : 0);
+    const s = cv(m[1], m[2], m[3] || m[6]), e0 = cv(m[4], m[5], m[6]);
+    let e = e0 === 0 ? 1440 : e0;
+    if (e <= s) e += 1440;
+    return { s, e };
+  }
+  function weekModel(table) {
+    const t = table && table.querySelector('table');
+    if (!t || !t.tBodies[0]) return null;
+    const mds = headerDays(table).map(c => c.date);
+    if (!mds.length) return null;
+    const people = new Map(), open = [];
+    let staged = 0, deleted = 0;
+    [...t.tBodies[0].rows].forEach(tr => {
+      const isOpen = tr.classList.contains('schedule-table__row--open-shift'), who = rowKey(tr);
+      if (!isOpen && !who) return;
+      let p = null;
+      if (!isOpen) { p = people.get(who); if (!p) people.set(who, p = { who, tr: ownerRow(tr), shifts: [], off: new Set(), avail: {}, tds: {} }); }
+      tr.querySelectorAll('td[data-test-weekday-column]').forEach(td => {
+        const md = mdOf(td), di = mds.indexOf(md);
+        if (di < 0) return;
+        if (p) (p.tds[di] = p.tds[di] || []).push(td);
+        td.querySelectorAll('.schedule-cell-button').forEach(b => {
+          const c = b.className;
+          if (/--time-off\b/.test(c)) { if (p) p.off.add(di); return; }
+          if (/--availability\b/.test(c)) { const a = parseAvail(b.textContent); if (p && a) p.avail[di] = a; return; }
+          if (!/--existing\b/.test(c)) return;
+          if (/--deleted\b/.test(c)) { deleted++; return; }
+          if (/--staged\b/.test(c)) staged++;
+          const sp = spanOf(b);
+          if (!sp) return;
+          const x = { b, td, di, md, s: di * 1440 + sp[0], e: di * 1440 + sp[1], job: b.getAttribute('data-test-schedule-cell-button-title') || '', past: /--in-past\b/.test(c) || b.disabled };
+          (p ? p.shifts : open).push(x);
+        });
+      });
+    });
+    people.forEach(p => { p.shifts.sort((a, b) => a.s - b.s); p.hours = p.shifts.reduce((a, x) => a + (x.e - x.s) / 60, 0); });
+    return { mds, isos: mds.map(isoFromMD), people, open, staged, deleted };
+  }
+  function slotsOf(spans) {
+    const s = new Array(NS).fill(0);
+    spans.forEach(([a, e]) => { for (let i = Math.max(0, Math.floor(a / SL)); i * SL < Math.min(e, 1440); i++) s[i]++; });
+    return s;
+  }
+  // Needed headcount per 15 min: the private forecast first (sales by hour / sales per labor hour), else the event board.
+  function fcDay(iso) {
+    const f = forecast();
+    if (!f) return null;
+    const d = (f.dates || {})[iso], wd = WDAY[new Date(iso + 'T12:00:00').getDay()];
+    const sales = (d && d.sales) || (f.weekday || {})[wd];
+    if (!Array.isArray(sales) || sales.length !== 24) return null;
+    const splh = +coCfg().splh || +f.splh || 0;
+    return { sales, total: sales.reduce((a, b) => a + (+b || 0), 0), note: d && d.note, lift: d && d.lift, special: !!d, splh };
+  }
+  function needSlots(iso, spans) {
+    const fc = fcDay(iso);
+    if (fc && fc.splh) {
+      const n = new Array(NS).fill(0);
+      fc.sales.forEach((v, hr) => { const k = v > 0 ? Math.max(1, Math.ceil(v / fc.splh)) : 0; for (let i = 0; i < 4; i++) n[hr * 4 + i] = k; });
+      return { n, src: 'forecast' };
+    }
+    const data = S.events ? loadBoard() : null;
+    const info = data && dayInfo(data, iso, spans);
+    if (!info || !info.need || !info.need.blocks.length) return null;
+    const n = new Array(NS).fill(0);
+    info.need.blocks.forEach(b => { const a = toMin(b.start); let e = toMin(b.end); if (e <= a) e += 1440; for (let i = Math.floor(a / SL); i * SL < Math.min(e, 1440); i++) n[i] += b.n; });
+    return { n, src: info.need.normal ? 'board (normal day)' : 'board' };
+  }
+  function shortWins(n, s) {
+    const out = [];
+    for (let i = 0; i < NS; i++) {
+      const gap = n[i] - s[i];
+      if (gap <= 0) continue;
+      const last = out[out.length - 1];
+      if (last && last.end === i * SL) { last.end += SL; last.gap = Math.max(last.gap, gap); } else out.push({ start: i * SL, end: (i + 1) * SL, gap });
+    }
+    return out;
+  }
+  // Who could cover start..end on day di: free that day around it, available, not on time off, stays under overtime, keeps rest.
+  function candidates(M, di, start, end, cfg) {
+    const len = Math.max(end - start, cfg.minShift * 60), s = start, e = Math.min(1440, start + len), out = [];
+    M.people.forEach(p => {
+      const create = (p.tds[di] || []).map(td => td.querySelector('.schedule-cell-button--create:not([disabled])')).find(Boolean);
+      if (!create || p.off.has(di)) return;
+      const a = p.avail[di];
+      if (a && a.none) return;
+      const fits = !a ? null : a.all || (s >= a.s && e <= a.e);
+      if (fits === false) return;
+      const S0 = di * 1440 + s, E0 = di * 1440 + e;
+      if (p.shifts.some(x => x.s < E0 + cfg.minRest * 60 && S0 < x.e + cfg.minRest * 60 && x.di !== di)) return;
+      if (p.shifts.some(x => x.di === di && x.s < E0 && S0 < x.e)) return;
+      const hrs = p.hours + (e - s) / 60;
+      if (hrs > cfg.otWeek) return;
+      const jobs = {}; p.shifts.forEach(x => { if (x.job) jobs[x.job] = (jobs[x.job] || 0) + 1; });
+      const job = Object.keys(jobs).sort((x, y) => jobs[y] - jobs[x])[0] || '';
+      out.push({ p, s, e, hrs, known: fits === true, sameDay: p.shifts.some(x => x.di === di), job });
+    });
+    return out.sort((x, y) => (y.known - x.known) || (x.sameDay - y.sameDay) || (x.hrs - y.hrs)).slice(0, 3);
+  }
+  function coachIssues(M, cfg) {
+    const out = [], add = (sev, rule, msg, sh, el) => { const it = { sev, rule, msg, sh: [].concat(sh || []), el }; out.push(it); return it; };
+    M.people.forEach(p => {
+      const sh = p.shifts, who = p.who;
+      if (p.hours > cfg.otWeek) add('err', 'ot', who + ': ' + fh(p.hours) + ' (over ' + cfg.otWeek + ')', sh, p.tr);
+      else if (p.hours >= cfg.otWarn) add('warn', 'ot', who + ': ' + fh(p.hours) + ' (near ' + cfg.otWeek + ')', sh, p.tr);
+      sh.forEach((x, i) => {
+        const L = (x.e - x.s) / 60, at = who + ' ' + x.md;
+        if (L > cfg.maxShift) add('warn', 'long', at + ': ' + fh(L) + ' shift', x);
+        if (L < cfg.minShift) add('info', 'short', at + ': ' + fh(L) + ' shift', x);
+        if (p.off.has(x.di)) add('err', 'timeoff', at + ': scheduled on time off', x);
+        const a = p.avail[x.di], s0 = x.s - x.di * 1440, e0 = x.e - x.di * 1440;
+        if (a && a.none) add('err', 'avail', at + ': not available', x);
+        else if (a && !a.all && (s0 < a.s || e0 > a.e)) add('warn', 'avail', at + ': outside availability ' + range(a.s, a.e), x);
+        const nx = sh[i + 1];
+        if (!nx) return;
+        if (nx.s < x.e) add('err', 'overlap', at + ': overlapping shifts', [x, nx]);
+        else if (nx.di === x.di) add('info', 'split', at + ': split shift, ' + fh((nx.s - x.e) / 60) + ' gap', [x, nx]);
+        else if (nx.s - x.e < cfg.minRest * 60) add('warn', 'rest', who + ': ' + fh((nx.s - x.e) / 60) + ' rest ' + x.md + ' → ' + nx.md, [x, nx]);
+      });
+      const days = [...new Set(sh.map(x => x.di))].sort((a, b) => a - b);
+      let run = days.length ? 1 : 0, best = run;
+      for (let i = 1; i < days.length; i++) { run = days[i] === days[i - 1] + 1 ? run + 1 : 1; best = Math.max(best, run); }
+      if (best > cfg.maxStreak) add('warn', 'streak', who + ': ' + best + ' days in a row', sh, p.tr);
+    });
+    const ths = [...document.querySelectorAll('.schedule-table thead th.schedule-table__date-header')];
+    M.days = M.mds.map((md, di) => {
+      const spans = [];
+      M.people.forEach(p => p.shifts.forEach(x => { if (x.di === di) spans.push([x.s - di * 1440, x.e - di * 1440]); }));
+      const s = slotsOf(spans), need = needSlots(M.isos[di], spans), th = ths.find(t => t.textContent.includes(md));
+      const short = need ? shortWins(need.n, s) : [];
+      short.forEach(w => add(w.gap > 1 ? 'err' : 'warn', 'cover', md + ': short ' + w.gap + ' · ' + range(w.start, w.end) + ' (' + need.src + ')', null, th)._fill = { di, w });
+      return { md, iso: M.isos[di], s, need, short, th, hours: spans.reduce((a, [x, y]) => a + (y - x) / 60, 0), fc: fcDay(M.isos[di]) };
+    });
+    if (M.open.length) add('info', 'open', M.open.length + ' open shift' + (M.open.length > 1 ? 's' : '') + ' not assigned', M.open);
+    if (M.staged || M.deleted) add('info', 'pending', 'Not published yet: ' + M.staged + ' new/changed, ' + M.deleted + ' deletion' + (M.deleted === 1 ? '' : 's'));
+    return out;
+  }
+  const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+  function spark(d, lo, hi, max) {
+    const W = 120, H = 18, x = i => ((i * SL - lo) / (hi - lo)) * W, y = v => H - (v / max) * (H - 1);
+    const a = lo / SL, b = hi / SL;
+    let area = 'M' + x(a) + ',' + H, line = '';
+    for (let i = a; i < b; i++) area += 'L' + x(i) + ',' + y(d.s[i]) + 'L' + x(i + 1) + ',' + y(d.s[i]);
+    area += 'L' + W + ',' + H + 'Z';
+    const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    d.short.forEach(w => svg.appendChild(svgEl('rect', { x: x(w.start / SL), y: 0, width: Math.max(1, x(w.end / SL) - x(w.start / SL)), height: H, class: 'tm-co-gap' })));
+    svg.appendChild(svgEl('path', { d: area, class: 'tm-co-area' }));
+    if (d.need) { for (let i = a; i < b; i++) line += (line ? 'L' : 'M') + x(i) + ',' + y(d.need.n[i]) + 'L' + x(i + 1) + ',' + y(d.need.n[i]); svg.appendChild(svgEl('path', { d: line, class: 'tm-co-need' })); }
+    return svg;
+  }
+  let coach = { issues: [], M: null, count: 0 };
+  function renderCoach(table) {
+    const cfg = coCfg();
+    const M = onPage() && table ? weekModel(table) : null;
+    document.querySelectorAll('[data-tm-co]').forEach(el => { if (!M || !el.isConnected) el.removeAttribute('data-tm-co'); });
+    if (!M) { document.querySelectorAll('.tm-co-spark').forEach(el => el.remove()); coach = { issues: [], M: null, count: 0 }; refreshCoach(); return; }
+    const issues = coachIssues(M, cfg), rank = { err: 3, warn: 2, info: 1 }, mark = new Map();
+    issues.forEach(it => it.sh.forEach(x => { const cur = mark.get(x.b); if (!cur || rank[it.sev] > rank[cur.sev]) mark.set(x.b, { sev: it.sev, msg: [] }); (mark.get(x.b).msg).push(it.msg); }));
+    document.querySelectorAll('.schedule-table [data-tm-co]').forEach(el => { if (!mark.has(el) && !el.matches('.schedule-table__row__cell--header__summary__duration')) el.removeAttribute('data-tm-co'); });
+    mark.forEach((v, b) => { if (b.getAttribute('data-tm-co') !== v.sev) b.setAttribute('data-tm-co', v.sev); const t = 'Coach: ' + v.msg.join('; '); if (b.title !== t) b.title = t; });
+    M.people.forEach(p => {
+      const dur = p.tr && p.tr.querySelector('.schedule-table__row__cell--header__summary__duration');
+      if (!dur) return;
+      const lv = p.hours > cfg.otWeek ? 'err' : p.hours >= cfg.otWarn ? 'warn' : 'ok';
+      if (dur.getAttribute('data-tm-co') !== lv) dur.setAttribute('data-tm-co', lv);
+      const t = fh(p.hours) + ' incl. unpublished · ' + new Set(p.shifts.map(x => x.di)).size + ' days';
+      if (dur.title !== t) dur.title = t;
+    });
+    // Sparklines share one x range (earliest start to latest end in the week) and one y scale
+    const all = M.days.flatMap(d => d.s.map((v, i) => (v || (d.need && d.need.n[i]) ? i : -1)).filter(i => i >= 0));
+    const lo = all.length ? Math.floor(Math.min(...all) / 4) * 60 : 360, hi = all.length ? Math.min(1440, Math.ceil((Math.max(...all) + 1) / 4) * 60) : 1380;
+    const max = Math.max(1, ...M.days.flatMap(d => d.s.concat(d.need ? d.need.n : [])));
+    M.days.forEach(d => {
+      if (!d.th) return;
+      let el = d.th.querySelector(':scope > .tm-co-spark');
+      if (!cfg.spark) { if (el) el.remove(); return; }
+      const sig = [lo, hi, max, d.s.join(''), d.need ? d.need.n.join('') : ''].join('|');
+      if (el && el.dataset.sig === sig) return;
+      if (!el) { el = h('div', { cls: 'tm-co-spark' }); d.th.appendChild(el); }
+      el.dataset.sig = sig;
+      const peak = Math.max(...d.s), at = d.s.indexOf(peak);
+      el.title = 'Coach: on the floor by 15 min' + (d.need ? ' vs needed (' + d.need.src + ')' : '') + ' · peak ' + peak + (peak ? ' at ' + fmt(at * SL) : '') + ' · ' + fh(d.hours) + (d.fc ? ' · forecast $' + Math.round(d.fc.total) + (d.hours ? ', $' + Math.round(d.fc.total / d.hours) + '/labor h' : '') : '');
+      el.textContent = '';
+      el.appendChild(spark(d, lo, hi, max));
+    });
+    const n = issues.filter(i => i.sev !== 'info').length;
+    coach = { issues, M, count: n, cfg };
+    refreshCoach();
+  }
+  function jump(it) {
+    const el = (it.sh[0] && it.sh[0].b) || it.el;
+    if (!el || !el.isConnected) return;
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    el.classList.remove('tm-co-flash'); void el.offsetWidth; el.classList.add('tm-co-flash');
+    setTimeout(() => el.classList.remove('tm-co-flash'), 1800);
+  }
+  function fillGap(c, md) {
+    return drive('Add', async () => {
+      const rec = { who: c.p.who, md, job: c.job, s: c.s, e: c.e, notes: '' };
+      await opCreate(rec);
+      pushHist({ kind: 'create', rec });
+      toast('Added ' + range(c.s, c.e) + ' ' + md + ' for ' + c.p.who, false, undoBtn);
+    });
+  }
+  function coachPanel() {
+    let p = document.getElementById('tm-sq-coach');
+    if (!p) { p = h('div', { id: 'tm-sq-coach', role: 'dialog', 'aria-label': 'Schedule coach' }); document.body.appendChild(p); }
+    return p;
+  }
+  function toggleCoach(open) {
+    const p = coachPanel(), want = open === undefined ? !p.classList.contains('open') : open;
+    p.classList.toggle('open', want);
+    if (want) { togglePanel(false); const bar = document.getElementById('tm-sq-bar'); p.style.bottom = ((bar ? bar.getBoundingClientRect().height : 44) + 16) + 'px'; p.dataset.sig = ''; }
+    refreshCoach();
+    buildBarSafe();
+  }
+  function refreshCoach() {
+    const p = document.getElementById('tm-sq-coach');
+    if (!p || !p.classList.contains('open')) return;
+    const { issues, M } = coach, cfg = coCfg(), f = forecast();
+    const sig = JSON.stringify([issues.map(i => i.sev + i.msg), cfg, f && f.made, !!M]);
+    if (p.dataset.sig === sig) return;
+    p.dataset.sig = sig;
+    p.textContent = '';
+    const close = h('button', { type: 'button', cls: 'tm-co-x', 'aria-label': 'Close' }, '×');
+    close.addEventListener('click', () => toggleCoach(false));
+    p.appendChild(h('div', { cls: 'tm-head' }, 'Coach', close));
+    if (!M) { p.appendChild(h('div', { cls: 'tm-ev-dim' }, 'Open the Week view to check the schedule.')); return; }
+    const hrs = M.days.reduce((a, d) => a + d.hours, 0), sales = M.days.reduce((a, d) => a + (d.fc ? d.fc.total : 0), 0);
+    p.appendChild(h('div', { cls: 'tm-co-sum' }, fh(hrs) + ' scheduled · ' + M.people.size + ' people · peak ' + Math.max(...M.days.map(d => Math.max(...d.s))) +
+      (sales ? ' · forecast $' + Math.round(sales).toLocaleString() + ' · $' + Math.round(sales / Math.max(1, hrs)) + '/labor h' : '')));
+    if (f) M.days.filter(d => d.fc && d.fc.special).forEach(d => p.appendChild(h('div', { cls: 'tm-co-note' }, d.md + ': ' + (d.fc.note || 'special day') + (d.fc.lift ? ' (' + (d.fc.lift > 0 ? '+' : '') + Math.round(d.fc.lift * 100) + '% vs a normal ' + DAYS[new Date(d.iso + 'T12:00:00').getDay()] + ')' : ''))));
+    const lab = { err: 'Problems', warn: 'Warnings', info: 'Notes' };
+    ['err', 'warn', 'info'].forEach(sev => {
+      const list = issues.filter(i => i.sev === sev);
+      if (!list.length) return;
+      p.appendChild(h('div', { cls: 'tm-co-sub tm-co-' + sev }, lab[sev] + ' (' + list.length + ')'));
+      list.forEach(it => {
+        const row = h('button', { type: 'button', cls: 'tm-co-item tm-co-' + sev }, it.msg);
+        row.addEventListener('click', () => jump(it));
+        p.appendChild(row);
+        if (it._fill) {
+          const d = M.days[it._fill.di], cands = candidates(M, it._fill.di, it._fill.w.start, it._fill.w.end, cfg);
+          const box = h('div', { cls: 'tm-co-cands' });
+          if (!cands.length) box.appendChild(h('span', { cls: 'tm-ev-dim' }, 'Nobody free, available and under ' + cfg.otWeek + ' h'));
+          cands.forEach(c => {
+            const b = h('button', { type: 'button', title: (c.known ? 'Available' : 'Availability unknown') + ' · ' + fh(c.hrs) + ' after · ' + (c.job || 'their default job') + ' · adds the shift in Square (Undo with Ctrl+Z)' },
+              '+ ' + c.p.who.split(/\s+/)[0] + ' ' + range(c.s, c.e) + (c.known ? '' : ' ?'));
+            b.addEventListener('click', () => fillGap(c, d.md));
+            box.appendChild(b);
+          });
+          p.appendChild(box);
+        }
+      });
+    });
+    if (!issues.length) p.appendChild(h('div', { cls: 'tm-ev-ok' }, '✓ No problems found'));
+    const det = h('details', { cls: 'tm-co-set' }, h('summary', null, 'Rules and forecast'));
+    CO_FIELDS.forEach(([k, label]) => {
+      const inp = h('input', { type: 'number', min: '0', step: k === 'splh' ? '5' : '0.5', value: String(cfg[k]) });
+      inp.addEventListener('change', () => { S.coach = Object.assign({}, S.coach, { [k]: Math.max(0, +inp.value || 0) }); save(); apply(); });
+      det.appendChild(h('label', null, h('span', null, label), inp));
+    });
+    const sp = h('input', { type: 'checkbox' }); sp.checked = !!cfg.spark;
+    sp.addEventListener('change', () => { S.coach = Object.assign({}, S.coach, { spark: sp.checked }); save(); apply(); });
+    det.appendChild(h('label', null, h('span', null, 'Coverage sparklines'), sp));
+    det.appendChild(h('div', { cls: 'tm-ev-dim' }, f ? 'Forecast: made ' + (f.made || '?') + ', ' + Object.keys(f.dates || {}).length + ' special dates' + (f.splh ? ', $' + f.splh + '/labor h' : '') : 'No forecast loaded. A forecast is a private JSON file you make from your own sales history; it stays in this browser.'));
+    const file = h('input', { type: 'file', accept: '.json,application/json', style: 'display:none' });
+    file.addEventListener('change', () => {
+      const fl = file.files && file.files[0];
+      if (!fl) return;
+      fl.text().then(txt => {
+        const j = JSON.parse(txt);
+        if (!j || !j.weekday || !Object.values(j.weekday).every(a => Array.isArray(a) && a.length === 24)) throw new Error('not a forecast file (needs weekday.{sun..sat}: 24 hourly numbers)');
+        localStorage.setItem(FC_KEY, JSON.stringify(j)); fcCache = null; toast('Forecast loaded'); apply();
+      }).catch(err => toast('Forecast not loaded: ' + (err.message || err), true));
+    });
+    const lb = h('button', { type: 'button' }, f ? 'Replace forecast…' : 'Load forecast…');
+    lb.addEventListener('click', () => file.click());
+    const row = h('div', { cls: 'tm-presets' }, lb, file);
+    if (f) { const cb = h('button', { type: 'button' }, 'Remove'); cb.addEventListener('click', () => { localStorage.removeItem(FC_KEY); fcCache = null; apply(); }); row.appendChild(cb); }
+    det.appendChild(row);
+    p.appendChild(det);
+  }
+  // Publish preflight: a heads-up only, Square's own publish flow is never blocked
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('.filter-bar [data-walkthrough-publish]');
+    if (!b || !coach.M) return;
+    const err = coach.issues.filter(i => i.sev === 'err').length, warn = coach.issues.filter(i => i.sev === 'warn').length;
+    if (err + warn) toast('Before publishing: ' + err + ' problem' + (err === 1 ? '' : 's') + ', ' + warn + ' warning' + (warn === 1 ? '' : 's'), true, ['Review', () => toggleCoach(true)]);
+  }, true);
 
   // ---- Main ------------------------------------------------------------------------
   let busy = false;
@@ -1311,9 +1672,9 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       html.classList.toggle('tm-day', on && !table && !!timeline);
       applyTheme();
       applyNav();
-      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); closePop(); closeCtx(); return; }
+      if (!on) { document.getElementById('tm-sq-theme')?.classList.remove('open'); document.getElementById('tm-sq-coach')?.classList.remove('open'); renderCoach(null); closePop(); closeCtx(); return; }
       ensureFont();
-      setText(styleEl('tm-sq-base'), BASE_CSS);
+      setText(styleEl('tm-sq-base'), BASE_CSS + COACH_CSS);
       setText(styleEl('tm-sq-themecss'), THEME_CSS + SHIFT_CSS);
       html.classList.toggle('tm-nocost', !SHOW_COST);
       html.classList.toggle('tm-nav-off', !S.nav);
@@ -1321,6 +1682,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
       setText(styleEl('tm-sq-days'), dayCss(table));
       lastTable = table;
       captureColors();
+      renderCoach(table);
       buildBar(table);
       renderEvents(table, timeline);
       snapCols(table);
@@ -1345,7 +1707,7 @@ html.tm-site :is(img, video, canvas, picture, [style*="background-image"]) :is(i
   const schedule = () => { clearTimeout(timer); timer = setTimeout(apply, 120); };
   new MutationObserver(muts => {
     // ignore changes inside our own bar and panel
-    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop, #tm-sq-ctx, #tm-sq-toast'))) return;
+    if (muts.every(m => m.target.closest && m.target.closest('#tm-sq-bar, #tm-sq-theme, .tm-ev, #tm-sq-evpop, #tm-sq-ctx, #tm-sq-toast, #tm-sq-coach, .tm-co-spark'))) return;
     schedule();
   }).observe(document.body, { childList: true, subtree: true });
   window.addEventListener('resize', schedule);
